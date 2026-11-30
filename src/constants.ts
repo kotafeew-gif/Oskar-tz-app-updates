@@ -476,3 +476,10 @@ export const runtimeState = {
 export const UPDATE_SUMMARY_POINTS = [
   ...(Array.isArray(releaseInfo.startMessage) ? releaseInfo.startMessage : []),
 ];
+
+/**
+ * Иллюстрация к окну «что нового». Лежит в `public/`, поэтому путь собирается
+ * из BASE_URL (как у картинок успеха) — так он работает и через `file://`
+ * в собранном Electron.
+ */
+export const UPDATE_SUMMARY_IMAGE = `${import.meta.env.BASE_URL}update-snowflake.jpg`;

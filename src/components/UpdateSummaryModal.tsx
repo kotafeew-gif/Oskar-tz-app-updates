@@ -1,7 +1,7 @@
 import { useState } from "react";
 import UpdateNotice from "./UpdateNotice";
 import UiIcon from "./UiIcon";
-import { UPDATE_SUMMARY_POINTS, APP_VERSION } from "../constants";
+import { UPDATE_SUMMARY_POINTS, UPDATE_SUMMARY_IMAGE, APP_VERSION } from "../constants";
 
 export default function UpdateSummaryModal({
   version,
@@ -32,25 +32,23 @@ export default function UpdateSummaryModal({
         </div>
 
         <div className="space-y-4 px-6 py-5">
-          <p className="text-sm text-slate-600">
-            Вот что нового в этой сборке:
-          </p>
+          <div className="flex items-center gap-4">
+            <img
+              src={UPDATE_SUMMARY_IMAGE}
+              alt="Зимняя снежинка"
+              className="h-24 w-24 shrink-0 rounded-2xl border border-slate-200 object-cover shadow-sm"
+            />
+            <p className="text-sm text-slate-600">
+              Вот что нового в этой сборке:
+            </p>
+          </div>
           <ul className="space-y-2">
-            {UPDATE_SUMMARY_POINTS.map((item) =>
-              // Строка с переводами строк — рисунок (например, снежинка из символов).
-              // Её рендерим моноширинным блоком без маркера, иначе ASCII-графика
-              // расползается и получает пулю на каждой строке.
-              item.includes("\n") ? (
-                <li key={item} className="rounded-2xl bg-slate-50 px-4 py-3">
-                  <pre className="whitespace-pre font-mono text-[11px] leading-[1.15] text-slate-600">{item}</pre>
-                </li>
-              ) : (
-                <li key={item} className="flex gap-3 rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-700">
-                  <span className="mt-0.5 text-emerald-500">•</span>
-                  <span className="leading-6">{item}</span>
-                </li>
-              ),
-            )}
+            {UPDATE_SUMMARY_POINTS.map((item) => (
+              <li key={item} className="flex gap-3 rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                <span className="mt-0.5 text-emerald-500">•</span>
+                <span className="leading-6">{item}</span>
+              </li>
+            ))}
           </ul>
         </div>
 
