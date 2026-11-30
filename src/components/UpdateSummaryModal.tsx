@@ -1,8 +1,11 @@
-import { useState } from "react";
-import UpdateNotice from "./UpdateNotice";
 import UiIcon from "./UiIcon";
-import { UPDATE_SUMMARY_POINTS, UPDATE_SUMMARY_IMAGE, APP_VERSION } from "../constants";
+import { UPDATE_SUMMARY_IMAGE, APP_VERSION } from "../constants";
 
+/**
+ * Окно «что нового». По просьбе пользователя список изменений НЕ показываем —
+ * только картинку обновления. Шапка с версией и кнопка «Понятно» остаются:
+ * без них окно не закрыть и не видно, какая версия установилась.
+ */
 export default function UpdateSummaryModal({
   version,
   onClose,
@@ -14,42 +17,27 @@ export default function UpdateSummaryModal({
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" onClick={onClose}>
       <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-sm" />
       <div
-        className="relative z-10 w-full max-w-lg overflow-hidden rounded-3xl border border-emerald-200 bg-white shadow-[0_30px_90px_rgba(15,23,42,0.24)]"
+        className="relative z-10 w-full max-w-md overflow-hidden rounded-3xl border border-emerald-200 bg-white shadow-[0_30px_90px_rgba(15,23,42,0.24)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 px-6 py-5 text-white">
-          <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/20">
-              <UiIcon name="check" className="h-6 w-6 text-white" />
+        <div className="bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 px-6 py-4 text-white">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/20">
+              <UiIcon name="check" className="h-5 w-5 text-white" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-lg font-semibold">Обновление прошло успешно</div>
-              <div className="mt-1 text-sm text-white/80">
-                Версия {version}
-              </div>
+              <div className="text-base font-semibold">Обновление установлено</div>
+              <div className="mt-0.5 text-xs text-white/80">Версия {version}</div>
             </div>
           </div>
         </div>
 
-        <div className="space-y-4 px-6 py-5">
-          <div className="flex items-center gap-4">
-            <img
-              src={UPDATE_SUMMARY_IMAGE}
-              alt="Зимняя снежинка"
-              className="h-24 w-24 shrink-0 rounded-2xl border border-slate-200 object-cover shadow-sm"
-            />
-            <p className="text-sm text-slate-600">
-              Вот что нового в этой сборке:
-            </p>
-          </div>
-          <ul className="space-y-2">
-            {UPDATE_SUMMARY_POINTS.map((item) => (
-              <li key={item} className="flex gap-3 rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-700">
-                <span className="mt-0.5 text-emerald-500">•</span>
-                <span className="leading-6">{item}</span>
-              </li>
-            ))}
-          </ul>
+        <div className="px-5 py-5">
+          <img
+            src={UPDATE_SUMMARY_IMAGE}
+            alt="Зимняя снежинка"
+            className="mx-auto block w-full max-w-xs rounded-2xl border border-slate-200 shadow-sm"
+          />
         </div>
 
         <div className="flex justify-end gap-3 border-t border-slate-100 bg-slate-50/60 px-6 py-4">
@@ -65,6 +53,3 @@ export default function UpdateSummaryModal({
     </div>
   );
 }
-
-// ─── Компоненты-Блоки ────────────────────────────────────────────────────────
-
