@@ -11,6 +11,7 @@ import {
   MYTHIC_SUCCESS_IMAGE_NAMES,
   RARE_SUCCESS_IMAGE_NAMES,
   UNCOMMON_SUCCESS_IMAGE_NAMES,
+  WINTER_SUCCESS_IMAGE_NAMES,
   SUCCESS_IMAGE_SRCS,
   SUCCESS_IMAGE_WEIGHTS,
 } from "../constants";
@@ -44,6 +45,10 @@ describe("карточки успеха: состав групп", () => {
     expect(RARE_SUCCESS_IMAGE_NAMES).toEqual(Array.from({ length: 5 }, (_, i) => `${i + 38}b.jpg`));
   });
 
+  it("зимние: 11 карточек 43–53", () => {
+    expect(WINTER_SUCCESS_IMAGE_NAMES).toEqual(Array.from({ length: 11 }, (_, i) => `${i + 43}.png`));
+  });
+
   it("эксклюзивная, легендарная и мифическая — по одной", () => {
     expect(EXCLUSIVE_SUCCESS_IMAGE_NAMES).toEqual(["Exclusive.png"]);
     expect(LEGENDARY_SUCCESS_IMAGE_NAMES).toEqual(["Legendary.png"]);
@@ -65,37 +70,35 @@ describe("карточки успеха: веса", () => {
     FINISH_SUCCESS_IMAGE_NAMES.forEach((name) => expect(SUCCESS_IMAGE_WEIGHTS[name]).toBe(FINISH_SUCCESS_IMAGE_WEIGHT));
   });
 
-  it("зелёные и синие реже белых ПО ГРУППЕ, но заметно выше эксклюзивных", () => {
+  it("осенние выпадают как обычные, зимние — чуть чаще", () => {
+    // осенние (зелёные + синие) = вес обычных карточек
+    UNCOMMON_SUCCESS_IMAGE_NAMES.forEach((name) => expect(SUCCESS_IMAGE_WEIGHTS[name]).toBe(1));
+    RARE_SUCCESS_IMAGE_NAMES.forEach((name) => expect(SUCCESS_IMAGE_WEIGHTS[name]).toBe(1));
+    // зимние — выше обычных, но заметно ниже группы «Обычные» целиком
+    WINTER_SUCCESS_IMAGE_NAMES.forEach((name) =>
+      expect(SUCCESS_IMAGE_WEIGHTS[name]).toBeGreaterThan(1),
+    );
+
     const total = Object.values(SUCCESS_IMAGE_WEIGHTS).reduce((sum, weight) => sum + weight, 0);
     const groupShare = (names: string[]) => names.reduce((sum, n) => sum + SUCCESS_IMAGE_WEIGHTS[n], 0) / total;
 
     const white = groupShare([...COMMON_SUCCESS_IMAGE_NAMES, ...FINISH_SUCCESS_IMAGE_NAMES]);
-    const uncommon = groupShare(UNCOMMON_SUCCESS_IMAGE_NAMES);
-    const rare = groupShare(RARE_SUCCESS_IMAGE_NAMES);
-    const exclusive = groupShare(EXCLUSIVE_SUCCESS_IMAGE_NAMES);
+    const winter = groupShare(WINTER_SUCCESS_IMAGE_NAMES);
+    const autumn = groupShare([...UNCOMMON_SUCCESS_IMAGE_NAMES, ...RARE_SUCCESS_IMAGE_NAMES]);
 
-    expect(uncommon).toBeLessThan(white);
-    expect(rare).toBeLessThan(uncommon);
-    expect(rare).toBeGreaterThan(exclusive);
-    // «не задирать планку»: группы должны быть достижимыми
-    expect(uncommon).toBeGreaterThan(0.1);
-    expect(rare).toBeGreaterThan(0.02);
+    expect(winter).toBeLessThan(white);
+    expect(winter).toBeGreaterThan(autumn);
+    expect(autumn).toBeGreaterThan(groupShare(EXCLUSIVE_SUCCESS_IMAGE_NAMES));
   });
 
-  it("подобрано под реальный объём: зелёная ~раз в день, синяя ~раз в неделю", () => {
+  it("зимняя карточка выпадает примерно раз в день", () => {
     const total = Object.values(SUCCESS_IMAGE_WEIGHTS).reduce((sum, weight) => sum + weight, 0);
-    const greenShare = UNCOMMON_SUCCESS_IMAGE_NAMES.reduce((s, n) => s + SUCCESS_IMAGE_WEIGHTS[n], 0) / total;
-    const blueShare = RARE_SUCCESS_IMAGE_NAMES.reduce((s, n) => s + SUCCESS_IMAGE_WEIGHTS[n], 0) / total;
+    const winterShare = WINTER_SUCCESS_IMAGE_NAMES.reduce((s, n) => s + SUCCESS_IMAGE_WEIGHTS[n], 0) / total;
 
-    // фактический объём: 2160 заявок за 90 дней, медиана 5 заявок в рабочий день
-    const ordersPerDay = 5;
-    const greenPerDay = ordersPerDay * greenShare;
-    const bluePerWeek = ordersPerDay * 5 * blueShare;
-
-    expect(greenPerDay).toBeGreaterThanOrEqual(0.75); // почти каждый день
-    expect(greenPerDay).toBeLessThanOrEqual(1.6);      // но не по несколько за день
-    expect(bluePerWeek).toBeGreaterThanOrEqual(0.7);   // примерно раз в неделю
-    expect(bluePerWeek).toBeLessThanOrEqual(1.8);
+    // фактический объём: медиана 5 заявок в рабочий день на менеджера
+    const winterPerDay = 5 * winterShare;
+    expect(winterPerDay).toBeGreaterThanOrEqual(0.6);
+    expect(winterPerDay).toBeLessThanOrEqual(1.4);
   });
 
   it("редкие одиночные сохранили прежний шанс", () => {
@@ -114,10 +117,11 @@ describe("карточки успеха: веса", () => {
 describe("карточки успеха: разделы альбома", () => {
   it("разделы идут в заданном порядке и подписаны по-русски", () => {
     expect(CARD_ALBUM_TIERS.map((tier) => tier.id)).toEqual([
-      "common", "uncommon", "rare", "exclusive", "legendary", "mythic",
+      "common", "winter", "uncommon", "rare", "exclusive", "legendary", "mythic",
     ]);
     expect(CARD_ALBUM_TIERS.map((tier) => tier.label)).toEqual([
-      "Обычные", "Необычные", "Редкие", "Эксклюзивные", "Легендарные", "Мифическая",
+      "Обычные", "Зимние", "Осенние (зелёные)", "Осенние (синие)",
+      "Эксклюзивные", "Легендарные", "Мифическая",
     ]);
   });
 
@@ -129,7 +133,7 @@ describe("карточки успеха: разделы альбома", () => {
 });
 
 describe("карточки успеха: выпадение", () => {
-  it("зелёные и синие реально выпадают и реже белых по группе", () => {
+  it("зимние и осенние реально выпадают, зимние чаще осенних по группе", () => {
     const counts: Record<string, number> = {};
     let prev = "";
     for (let i = 0; i < 200000; i += 1) {
@@ -137,16 +141,16 @@ describe("карточки успеха: выпадение", () => {
       counts[name] = (counts[name] || 0) + 1;
       prev = name;
     }
+    WINTER_SUCCESS_IMAGE_NAMES.forEach((name) => expect(counts[name] || 0).toBeGreaterThan(0));
     UNCOMMON_SUCCESS_IMAGE_NAMES.forEach((name) => expect(counts[name] || 0).toBeGreaterThan(0));
     RARE_SUCCESS_IMAGE_NAMES.forEach((name) => expect(counts[name] || 0).toBeGreaterThan(0));
 
     const group = (names: string[]) => names.reduce((sum, name) => sum + (counts[name] || 0), 0);
     const white = group([...COMMON_SUCCESS_IMAGE_NAMES, ...FINISH_SUCCESS_IMAGE_NAMES]);
-    const uncommon = group(UNCOMMON_SUCCESS_IMAGE_NAMES);
-    const rare = group(RARE_SUCCESS_IMAGE_NAMES);
-    expect(uncommon).toBeLessThan(white);
-    expect(rare).toBeLessThan(uncommon);
-    expect(rare).toBeGreaterThan(0);
+    const winter = group(WINTER_SUCCESS_IMAGE_NAMES);
+    const autumn = group([...UNCOMMON_SUCCESS_IMAGE_NAMES, ...RARE_SUCCESS_IMAGE_NAMES]);
+    expect(winter).toBeLessThan(white);
+    expect(winter).toBeGreaterThan(autumn);
   });
 
   it("одна и та же картинка не выпадает два раза подряд", () => {

@@ -131,7 +131,7 @@ export const BAG_HANDLE_TYPES = ["Верёвка", "Лента"];
 // Вес = относительная частота выпадения. У обычных вес 1, дальше — по убыванию.
 // Завершающие заказ (9–22) показываются в 3 раза чаще обычных — это их штатное
 // поведение с 2.7.x, в альбоме они лежат в разделе «Обычные» (фон у них такой же).
-export type CardTierId = "common" | "uncommon" | "rare" | "exclusive" | "legendary" | "mythic";
+export type CardTierId = "common" | "winter" | "uncommon" | "rare" | "exclusive" | "legendary" | "mythic";
 
 export interface CardTier {
   id: CardTierId;
@@ -148,10 +148,15 @@ export const COMMON_SUCCESS_IMAGE_NAMES = [
 ];
 /** Завершающие заказ: вес FINISH_SUCCESS_IMAGE_WEIGHT. */
 export const FINISH_SUCCESS_IMAGE_NAMES = ["9.jpg", "10.jpg", "11.jpg", "12.jpg", "13.jpg", "14.jpg", "15.jpg", "16.jpg", "17.jpg", "18.jpg", "19.jpg", "20.jpg", "21.jpg", "22.jpg"];
-/** Необычные (зелёные, суффикс g). */
+/** Необычные (зелёные, суффикс g) — ОСЕННИЕ. */
 export const UNCOMMON_SUCCESS_IMAGE_NAMES = ["28g.jpg", "29g.jpg", "30g.jpg", "31g.jpg", "32g.jpg", "33g.jpg", "34g.jpg", "35g.jpg", "36g.jpg", "37g.jpg"];
-/** Редкие (синие, суффикс b). */
+/** Редкие (синие, суффикс b) — тоже ОСЕННИЕ. */
 export const RARE_SUCCESS_IMAGE_NAMES = ["38b.jpg", "39b.jpg", "40b.jpg", "41b.jpg", "42b.jpg"];
+/** Зимние: 43–53. */
+export const WINTER_SUCCESS_IMAGE_NAMES = [
+  "43.png", "44.png", "45.png", "46.png", "47.png", "48.png",
+  "49.png", "50.png", "51.png", "52.png", "53.png",
+];
 /** Эксклюзивные / легендарные / мифическая — по одной. */
 export const EXCLUSIVE_SUCCESS_IMAGE_NAMES = ["Exclusive.png"];
 export const LEGENDARY_SUCCESS_IMAGE_NAMES = ["Legendary.png"];
@@ -159,12 +164,13 @@ export const MYTHIC_SUCCESS_IMAGE_NAMES = ["Mific.png"];
 
 // Вес завершающих картинок: во сколько раз чаще обычных (у обычных вес 1).
 export const FINISH_SUCCESS_IMAGE_WEIGHT = 3;
-// Зелёные и синие подогнаны под РЕАЛЬНЫЙ объём: 2160 заявок за 90 дней, у менеджера
-// 4–9 заявок в рабочий день (медиана ~5). Вес 1.5 даёт ~1 зелёную в день, вес 0.6 —
-// ~1 синюю в неделю на менеджера. Меньше делать нельзя: при 0.6/0.3 зелёная выпадала
-// раз в 2 дня, синяя — раз в 1.5 недели, и печатники жаловались «падают только белые».
-export const UNCOMMON_SUCCESS_IMAGE_WEIGHT = 1.5;
-export const RARE_SUCCESS_IMAGE_WEIGHT = 0.6;
+// Осенние (зелёные 28g–37g и синие 38b–42b) теперь выпадают как обычные — вес 1.
+// Раньше у них были 1.5 и 0.6 («зелёная раз в день, синяя раз в неделю»); по просьбе
+// менеджеров сезонная редкость снята, а «чуть чаще обычных» стали зимние карточки.
+export const UNCOMMON_SUCCESS_IMAGE_WEIGHT = 1;
+export const RARE_SUCCESS_IMAGE_WEIGHT = 1;
+// Зимние (43–53) — вес прежней зелёной осенней группы: чуть чаще обычных.
+export const WINTER_SUCCESS_IMAGE_WEIGHT = 1.5;
 // Редкие одиночные карточки — как было: 1 к 10, 1 к 50, 1 к 2000.
 export const EXCLUSIVE_SUCCESS_IMAGE_WEIGHT = 0.1;
 export const LEGENDARY_SUCCESS_IMAGE_WEIGHT = 0.02;
@@ -176,8 +182,9 @@ export const MYTHIC_SUCCESS_IMAGE_WEIGHT = 0.0005;
  */
 export const CARD_ALBUM_TIERS: CardTier[] = [
   { id: "common", label: "Обычные", names: [...COMMON_SUCCESS_IMAGE_NAMES, ...FINISH_SUCCESS_IMAGE_NAMES], weight: 1 },
-  { id: "uncommon", label: "Необычные", names: UNCOMMON_SUCCESS_IMAGE_NAMES, weight: UNCOMMON_SUCCESS_IMAGE_WEIGHT },
-  { id: "rare", label: "Редкие", names: RARE_SUCCESS_IMAGE_NAMES, weight: RARE_SUCCESS_IMAGE_WEIGHT },
+  { id: "winter", label: "Зимние", names: WINTER_SUCCESS_IMAGE_NAMES, weight: WINTER_SUCCESS_IMAGE_WEIGHT },
+  { id: "uncommon", label: "Осенние (зелёные)", names: UNCOMMON_SUCCESS_IMAGE_NAMES, weight: UNCOMMON_SUCCESS_IMAGE_WEIGHT },
+  { id: "rare", label: "Осенние (синие)", names: RARE_SUCCESS_IMAGE_NAMES, weight: RARE_SUCCESS_IMAGE_WEIGHT },
   { id: "exclusive", label: "Эксклюзивные", names: EXCLUSIVE_SUCCESS_IMAGE_NAMES, weight: EXCLUSIVE_SUCCESS_IMAGE_WEIGHT },
   { id: "legendary", label: "Легендарные", names: LEGENDARY_SUCCESS_IMAGE_NAMES, weight: LEGENDARY_SUCCESS_IMAGE_WEIGHT },
   { id: "mythic", label: "Мифическая", names: MYTHIC_SUCCESS_IMAGE_NAMES, weight: MYTHIC_SUCCESS_IMAGE_WEIGHT },
@@ -187,6 +194,7 @@ export const SUCCESS_IMAGE_WEIGHTS: Record<string, number> = (() => {
   const map: Record<string, number> = {};
   COMMON_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = 1; });
   FINISH_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = FINISH_SUCCESS_IMAGE_WEIGHT; });
+  WINTER_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = WINTER_SUCCESS_IMAGE_WEIGHT; });
   UNCOMMON_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = UNCOMMON_SUCCESS_IMAGE_WEIGHT; });
   RARE_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = RARE_SUCCESS_IMAGE_WEIGHT; });
   EXCLUSIVE_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = EXCLUSIVE_SUCCESS_IMAGE_WEIGHT; });
@@ -293,6 +301,7 @@ export const LS_KEYS = {
   updateSummaryVersion: "update_summary_version",
   successImageStats: "success_image_stats",
   albumManager: "album_manager",
+  snowfallEnabled: "config_snowfall",
 };
 
 export type ProductLayoutKind =

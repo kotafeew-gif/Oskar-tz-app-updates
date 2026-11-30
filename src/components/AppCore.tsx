@@ -206,6 +206,7 @@ import DictEditor from "./DictEditor";
 import SpringSpecsEditor from "./SpringSpecsEditor";
 import ProductTemplateEditor from "./ProductTemplateEditor";
 import Kitten from "./Kitten";
+import Snowfall from "./Snowfall";
 
 import { getRequiredFields, getRequiredAdFields, REQUIRED_FIELD_LABELS } from "../validation";
 
@@ -649,6 +650,13 @@ function LegacyApp() {
   const [sendSuccessImageSrc, setSendSuccessImageSrc] = useState(() => getRandomSuccessImageSrc());
   const [successImageStats, setSuccessImageStats] = useState<SuccessImageStats>(() => loadSuccessImageStats());
   const [showSuccessAlbum, setShowSuccessAlbum] = useState(false);
+  // Снегопад: включён по умолчанию, выключение запоминается на компьютере
+  // (ключ `config_snowfall` = "off"). Проверяем именно "off", чтобы старые
+  // записи/мусор в localStorage не гасили снег молча.
+  const [snowEnabled, setSnowEnabled] = useState(() => localStorage.getItem(LS_KEYS.snowfallEnabled) !== "off");
+  useEffect(() => {
+    localStorage.setItem(LS_KEYS.snowfallEnabled, snowEnabled ? "on" : "off");
+  }, [snowEnabled]);
   const [previewText, setPreviewText] = useState("");
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [cellBookingDraftCount, setCellBookingDraftCount] = useState("");
@@ -1259,7 +1267,8 @@ function LegacyApp() {
   const isAdFormValid = adRequired.length === 0;
 
   return (
-    <div className="min-h-screen autumn-page flex flex-col">
+    <div className="min-h-screen winter-page flex flex-col">
+      {snowEnabled && <Snowfall />}
       <UpdateNotice
         state={updateState}
         onDownload={handleDownloadUpdate}
@@ -2548,6 +2557,22 @@ function LegacyApp() {
                 className="rounded-lg border border-amber-300 bg-white px-4 py-2 text-sm font-medium text-amber-800 transition-colors hover:bg-amber-100"
               >
                 Открыть альбом
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 shadow-sm">
+              <div className="flex items-center gap-3">
+                <UiIcon name="sparkles" className="h-6 w-6 text-sky-500" />
+                <div>
+                  <p className="text-sm font-semibold text-sky-900">Снегопад на фоне</p>
+                  <p className="mt-0.5 text-xs text-sky-700">Если снежинки отвлекают — выключите. Настройка запоминается на этом компьютере.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSnowEnabled((prev) => !prev)}
+                className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${snowEnabled ? "border-sky-300 bg-white text-sky-800 hover:bg-sky-100" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"}`}
+              >
+                {snowEnabled ? "Выключить снег" : "Включить снег"}
               </button>
             </div>
             {isDictLocked ? (

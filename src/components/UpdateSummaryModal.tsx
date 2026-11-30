@@ -36,12 +36,21 @@ export default function UpdateSummaryModal({
             Вот что нового в этой сборке:
           </p>
           <ul className="space-y-2">
-            {UPDATE_SUMMARY_POINTS.map((item) => (
-              <li key={item} className="flex gap-3 rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-700">
-                <span className="mt-0.5 text-emerald-500">•</span>
-                <span className="leading-6">{item}</span>
-              </li>
-            ))}
+            {UPDATE_SUMMARY_POINTS.map((item) =>
+              // Строка с переводами строк — рисунок (например, снежинка из символов).
+              // Её рендерим моноширинным блоком без маркера, иначе ASCII-графика
+              // расползается и получает пулю на каждой строке.
+              item.includes("\n") ? (
+                <li key={item} className="rounded-2xl bg-slate-50 px-4 py-3">
+                  <pre className="whitespace-pre font-mono text-[11px] leading-[1.15] text-slate-600">{item}</pre>
+                </li>
+              ) : (
+                <li key={item} className="flex gap-3 rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                  <span className="mt-0.5 text-emerald-500">•</span>
+                  <span className="leading-6">{item}</span>
+                </li>
+              ),
+            )}
           </ul>
         </div>
 

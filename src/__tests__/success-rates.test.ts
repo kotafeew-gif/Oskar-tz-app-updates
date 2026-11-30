@@ -2,7 +2,9 @@ import { describe, it, expect } from "vitest";
 import { successTierRates } from "../utils";
 import {
   CARD_ALBUM_TIERS,
+  RARE_SUCCESS_IMAGE_NAMES,
   SUCCESS_IMAGE_WEIGHTS,
+  UNCOMMON_SUCCESS_IMAGE_NAMES,
 } from "../constants";
 
 describe("шансы выпадения по разделам", () => {
@@ -29,11 +31,16 @@ describe("шансы выпадения по разделам", () => {
     });
   });
 
-  it("порядок шансов: белые > необычные > редкие > эксклюзивные > легендарные > мифическая", () => {
+  it("порядок шансов: обычные > зимние > осенние = обычные карточки > эксклюзивные > легендарные > мифическая", () => {
     const rates = successTierRates();
     const share = (id: string) => rates.find((r) => r.id === id)!.groupShare;
-    expect(share("common")).toBeGreaterThan(share("uncommon"));
-    expect(share("uncommon")).toBeGreaterThan(share("rare"));
+    expect(share("common")).toBeGreaterThan(share("winter"));
+    expect(share("winter")).toBeGreaterThan(share("uncommon"));
+    // у осенних групп одинаковый вес КАЖДОЙ карточки (1), но карточек 10 и 5 —
+    // поэтому сравнивать надо вес карточки, а не долю раздела
+    expect(SUCCESS_IMAGE_WEIGHTS[UNCOMMON_SUCCESS_IMAGE_NAMES[0]]).toBe(
+      SUCCESS_IMAGE_WEIGHTS[RARE_SUCCESS_IMAGE_NAMES[0]],
+    );
     expect(share("rare")).toBeGreaterThan(share("exclusive"));
     expect(share("exclusive")).toBeGreaterThan(share("legendary"));
     expect(share("legendary")).toBeGreaterThan(share("mythic"));

@@ -1,16 +1,21 @@
 @import "tailwindcss";
 
-/* Осенний фон приложения: готовый паттерн (листья, грибы, жёлуди, ягоды) из
-   src/assets/autumn-bg.jpg + мягкая светлая вуаль, чтобы белые карточки читались.
-   Картинка лежит в src/assets, поэтому Vite сам подставит относительный путь —
-   это важно для file:// в собранном Electron. */
-.autumn-page {
-  background-color: #f5eddd;
+/* Зимний фон приложения: акварельный паттерн (домики, снеговик, снегири, ели)
+   из src/assets/winter-bg.jpg + мягкая светлая вуаль, чтобы белые карточки
+   читались. Картинка лежит в src/assets, поэтому Vite сам подставит
+   относительный путь — это важно для file:// в собранном Electron.
+   Фон — бесшовная акварельная текстура, поэтому он МОСТИТСЯ (`repeat`),
+   а не растягивается: масштаб остаётся 1:1 к исходнику (картинки видно
+   крупно), швов у бесшовного паттерна нет. Не возвращать сюда `cover`
+   (на широком окне растягивал до 125% и обрезал сюжеты) и не «доклеивать»
+   края зеркалом — пользователь просил именно замостить. */
+.winter-page {
+  background-color: #eef0f4;
   background-image:
-    linear-gradient(180deg, rgba(255, 253, 248, 0.66) 0%, rgba(255, 251, 243, 0.58) 50%, rgba(255, 248, 236, 0.66) 100%),
-    url("./assets/autumn-bg.jpg");
-  background-repeat: no-repeat, no-repeat;
-  background-size: cover, cover;
-  background-position: center, center;
+    linear-gradient(180deg, rgba(250, 253, 255, 0.72) 0%, rgba(243, 249, 255, 0.64) 50%, rgba(248, 252, 255, 0.72) 100%),
+    url("./assets/winter-bg.jpg");
+  background-repeat: no-repeat, repeat;
+  background-size: cover, auto;
+  background-position: center, left top;
   background-attachment: fixed, fixed;
 }

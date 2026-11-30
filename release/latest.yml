@@ -1,8 +1,8 @@
-version: 2.8.2
+version: 2.9.0
 files:
-  - url: oscar-print-app-setup-2.8.2.exe
-    sha512: rZ40oAscZTq+ZptKFQW2lm9Oe+1+tJTeJspDsHd+qG+4duUZ0sPaFyEsdzAL7USdvaTPrEeyLlwqKK0OWTQG6g==
-    size: 99287794
-path: oscar-print-app-setup-2.8.2.exe
-sha512: rZ40oAscZTq+ZptKFQW2lm9Oe+1+tJTeJspDsHd+qG+4duUZ0sPaFyEsdzAL7USdvaTPrEeyLlwqKK0OWTQG6g==
-releaseDate: '2026-11-10T17:14:32.594Z'
+  - url: oscar-print-app-setup-2.9.0.exe
+    sha512: 14UuWHhs1+1IgNOkD7o94hQmEgN2pMcZK8I7H5h8sMyt8UdEX9TRLvzGiFZzOAALZk88NSJZpAFWF8MrCJ2pCg==
+    size: 104835914
+path: oscar-print-app-setup-2.9.0.exe
+sha512: 14UuWHhs1+1IgNOkD7o94hQmEgN2pMcZK8I7H5h8sMyt8UdEX9TRLvzGiFZzOAALZk88NSJZpAFWF8MrCJ2pCg==
+releaseDate: '2026-11-30T22:40:36.620Z'
