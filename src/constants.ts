@@ -131,7 +131,7 @@ export const BAG_HANDLE_TYPES = ["Верёвка", "Лента"];
 // Вес = относительная частота выпадения. У обычных вес 1, дальше — по убыванию.
 // Завершающие заказ (9–22) показываются в 3 раза чаще обычных — это их штатное
 // поведение с 2.7.x, в альбоме они лежат в разделе «Обычные» (фон у них такой же).
-export type CardTierId = "common" | "winter" | "uncommon" | "rare" | "exclusive" | "legendary" | "mythic";
+export type CardTierId = "newyear" | "newyear-rare" | "common" | "winter" | "uncommon" | "rare" | "exclusive" | "legendary" | "mythic";
 
 export interface CardTier {
   id: CardTierId;
@@ -162,6 +162,16 @@ export const EXCLUSIVE_SUCCESS_IMAGE_NAMES = ["Exclusive.png"];
 export const LEGENDARY_SUCCESS_IMAGE_NAMES = ["Legendary.png"];
 export const MYTHIC_SUCCESS_IMAGE_NAMES = ["Mific.png"];
 
+/**
+ * Новогодние карточки (54–61). Вес ВЫШЕ всех прочих: их специально сделали к празднику,
+ * и до Нового года каждая должна успеть выпасть каждому менеджеру (см. NEW_YEAR_CARDS_*).
+ * 62 и 63 — редкие внутри серии, вес чуть меньше.
+ */
+export const NEW_YEAR_SUCCESS_IMAGE_NAMES = [
+  "54.jpg", "55.jpg", "56.jpg", "57.jpg", "58.jpg", "59.jpg", "60.jpg", "61.jpg",
+];
+export const NEW_YEAR_RARE_SUCCESS_IMAGE_NAMES = ["62.jpg", "63.jpg"];
+
 // Вес завершающих картинок: во сколько раз чаще обычных (у обычных вес 1).
 export const FINISH_SUCCESS_IMAGE_WEIGHT = 3;
 // Осенние (зелёные 28g–37g и синие 38b–42b) теперь выпадают как обычные — вес 1.
@@ -175,12 +185,20 @@ export const WINTER_SUCCESS_IMAGE_WEIGHT = 1.5;
 export const EXCLUSIVE_SUCCESS_IMAGE_WEIGHT = 0.1;
 export const LEGENDARY_SUCCESS_IMAGE_WEIGHT = 0.02;
 export const MYTHIC_SUCCESS_IMAGE_WEIGHT = 0.0005;
+// Новогодние: вес 8 при обычном 1. Расчёт под задачу «успеть до Нового года»:
+// на менеджера ~5 заявок в день, до 31 декабря ~19 рабочих дней ≈ 90 отправок.
+// При весе 8 каждая из 54–61 выпадает с шансом 1 к 20, то есть ≥98% за 90 отправок;
+// редкие 62–63 (вес 5.6 = 0.7 от серии) — 1 к 29, около 96%. Проверка — success-images.test.ts.
+export const NEW_YEAR_SUCCESS_IMAGE_WEIGHT = 8;
+export const NEW_YEAR_RARE_SUCCESS_IMAGE_WEIGHT = 5.6;
 
 /**
  * Разделы альбома в порядке показа. Единственный источник и для списка карточек,
  * и для весов: всё ниже считается из этого массива.
  */
 export const CARD_ALBUM_TIERS: CardTier[] = [
+  { id: "newyear", label: "Новогодние", names: NEW_YEAR_SUCCESS_IMAGE_NAMES, weight: NEW_YEAR_SUCCESS_IMAGE_WEIGHT },
+  { id: "newyear-rare", label: "Новогодние редкие", names: NEW_YEAR_RARE_SUCCESS_IMAGE_NAMES, weight: NEW_YEAR_RARE_SUCCESS_IMAGE_WEIGHT },
   { id: "common", label: "Обычные", names: [...COMMON_SUCCESS_IMAGE_NAMES, ...FINISH_SUCCESS_IMAGE_NAMES], weight: 1 },
   { id: "winter", label: "Зимние", names: WINTER_SUCCESS_IMAGE_NAMES, weight: WINTER_SUCCESS_IMAGE_WEIGHT },
   { id: "uncommon", label: "Осенние (зелёные)", names: UNCOMMON_SUCCESS_IMAGE_NAMES, weight: UNCOMMON_SUCCESS_IMAGE_WEIGHT },
@@ -192,6 +210,8 @@ export const CARD_ALBUM_TIERS: CardTier[] = [
 
 export const SUCCESS_IMAGE_WEIGHTS: Record<string, number> = (() => {
   const map: Record<string, number> = {};
+  NEW_YEAR_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = NEW_YEAR_SUCCESS_IMAGE_WEIGHT; });
+  NEW_YEAR_RARE_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = NEW_YEAR_RARE_SUCCESS_IMAGE_WEIGHT; });
   COMMON_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = 1; });
   FINISH_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = FINISH_SUCCESS_IMAGE_WEIGHT; });
   WINTER_SUCCESS_IMAGE_NAMES.forEach((name) => { map[name] = WINTER_SUCCESS_IMAGE_WEIGHT; });

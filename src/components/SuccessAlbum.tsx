@@ -17,6 +17,8 @@ type SuccessAlbumProps = {
 };
 
 const SECTION_ACCENT: Record<string, string> = {
+  newyear: "text-rose-700 border-rose-200 bg-rose-50",
+  "newyear-rare": "text-purple-700 border-purple-200 bg-purple-50",
   common: "text-slate-700 border-slate-200 bg-slate-50",
   winter: "text-sky-700 border-sky-200 bg-sky-50",
   uncommon: "text-emerald-700 border-emerald-200 bg-emerald-50",

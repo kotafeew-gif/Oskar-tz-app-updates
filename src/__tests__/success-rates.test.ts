@@ -31,9 +31,10 @@ describe("шансы выпадения по разделам", () => {
     });
   });
 
-  it("порядок шансов: обычные > зимние > осенние = обычные карточки > эксклюзивные > легендарные > мифическая", () => {
+  it("порядок шансов: новогодние > обычные > зимние > осенние = обычные карточки > эксклюзивные > легендарные > мифическая", () => {
     const rates = successTierRates();
     const share = (id: string) => rates.find((r) => r.id === id)!.groupShare;
+    expect(share("newyear")).toBeGreaterThan(share("common"));
     expect(share("common")).toBeGreaterThan(share("winter"));
     expect(share("winter")).toBeGreaterThan(share("uncommon"));
     // у осенних групп одинаковый вес КАЖДОЙ карточки (1), но карточек 10 и 5 —

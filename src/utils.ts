@@ -27,6 +27,11 @@ import {
   type ProductTemplateFieldKey, type ProductTemplateFlags,
   type ProductTemplateStore, type SpringSpec,
 } from "./constants";
+import { getTargetSheetName, parseDeadlineYear } from "../electron-app/sheetRouting.mjs";
+
+// Лист Google Таблицы выбирается по ГОДУ ДАТЫ СДАЧИ (2027 → «Печать_2027»),
+// а не настройкой справочников — одна логика с main-процессом.
+export { getTargetSheetName, parseDeadlineYear };
 
 export function getRandomSuccessImageSrc(previousSrc = ""): string {
   if (SUCCESS_IMAGE_SRCS.length === 0) return "";

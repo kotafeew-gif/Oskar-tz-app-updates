@@ -174,6 +174,7 @@ import {
   stripParentheticalNote,
   syncProductTemplatesToTypes
 } from "../utils";
+import { getTargetSheetName } from "../utils";
 
 
 import YesNo from "./YesNo";
@@ -529,10 +530,12 @@ function LegacyApp() {
         rowNumber: Number(result.rowNumber) || 0,
         orderNumber: nextOrderNumber,
         managerMarker,
-        sheetName,
+        sheetName: result.sheetName || sheetName,
+        tab: isAdsTab ? "ads" : "form",
       });
       setReserveState("success");
-      setReserveMsg(`Номер ${nextOrderNumber || "—"} присвоен. Строка № ${result.rowNumber} зарезервирована.`);
+      const targetSheetNote = result.sheetName && result.sheetName !== sheetName ? ` на листе «${result.sheetName}»` : "";
+      setReserveMsg(`Номер ${nextOrderNumber || "—"} присвоен. Строка № ${result.rowNumber} зарезервирована${targetSheetNote}.`);
     } catch (error) {
       setReserveState("error");
       setReserveMsg(error instanceof Error ? `Не удалось присвоить номер: ${error.message}` : "Не удалось присвоить номер.");
@@ -646,6 +649,7 @@ function LegacyApp() {
   const [showPresetSaveModal, setShowPresetSaveModal] = useState(false);
   const [showUpdateSummaryModal, setShowUpdateSummaryModal] = useState(false);
   const [sendState, setSendState] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [sendErrorMsg, setSendErrorMsg] = useState("");
   const [sendAutoSaveMsg, setSendAutoSaveMsg] = useState("");
   const [sendSuccessImageSrc, setSendSuccessImageSrc] = useState(() => getRandomSuccessImageSrc());
   const [successImageStats, setSuccessImageStats] = useState<SuccessImageStats>(() => loadSuccessImageStats());
@@ -671,6 +675,12 @@ function LegacyApp() {
   const [reservedAssignment, setReservedAssignment] = useState<ReservedAssignment | null>(null);
   const [reserveState, setReserveState] = useState<"idle" | "saving" | "success" | "error">("idle");
   const [reserveMsg, setReserveMsg] = useState<string | null>(null);
+
+  // Лист Google Таблицы выбирается по ГОДУ ДАТЫ СДАЧИ: 2027 → «Печать_2027».
+  // Настройка «Имя листа» задаёт только базовый лист (обычно текущий год).
+  const formTargetSheet = getTargetSheetName(sheetName, form.deadline);
+  const adTargetSheet = getTargetSheetName(sheetName, adForm.deadline);
+  const activeTargetSheet = activeTab === "ads" ? adTargetSheet : formTargetSheet;
 
   async function recordSuccessImage(imageSrc: string, managerName: string) {
     const imageName = imageSrc.split("/").pop() || imageSrc;
@@ -723,10 +733,16 @@ function LegacyApp() {
 
   useEffect(() => {
     if (!reservedAssignment) return;
-    if (reservedAssignment.sheetName === sheetName) return;
+    // Бронь снимаем только у той вкладки, где её ставили: у соседней вкладки
+    // свой лист (год даты сдачи), и её номер не должен пропадать при переключении.
+    const ownerTab = reservedAssignment.tab || "form";
+    if (ownerTab !== activeTab) return;
+    const ownerTargetSheet = ownerTab === "ads" ? adTargetSheet : formTargetSheet;
+    if (reservedAssignment.sheetName === ownerTargetSheet) return;
     setForm((prev) => ({ ...prev, orderNumber: "" }));
+    setAdForm((prev) => ({ ...prev, orderNumber: "" }));
     clearReservation();
-  }, [sheetName, reservedAssignment]);
+  }, [activeTab, formTargetSheet, adTargetSheet, reservedAssignment]);
 
   function update<K extends keyof FormData>(key: K, value: FormData[K]) {
     setForm((prev) => {
@@ -1171,6 +1187,7 @@ function LegacyApp() {
   async function handleRealSend() {
     setSendState("loading");
     setSendAutoSaveMsg("");
+    setSendErrorMsg("");
     try {
       const isAdsTab = activeTab === "ads";
       const result = await (window as any).electronAPI.sendToSheet(
@@ -1234,10 +1251,12 @@ function LegacyApp() {
         console.error(result.error);
         setSendState("error");
         setSendAutoSaveMsg("");
+        setSendErrorMsg(result?.error || "");
       }
     } catch (e) {
       setSendState("error");
       setSendAutoSaveMsg("");
+      setSendErrorMsg(e instanceof Error ? e.message : "");
     }
   }
 
@@ -2637,6 +2656,7 @@ function LegacyApp() {
                       <span className="text-sm font-bold text-indigo-900">{"\u0418\u043c\u044f \u043b\u0438\u0441\u0442\u0430 \u0432 Google \u0422\u0430\u0431\u043b\u0438\u0446\u0435:"}</span>
                       <input className="px-3 py-1.5 rounded-lg border border-indigo-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" value={sheetName} onChange={(e) => setSheetName(e.target.value)} />
                     </div>
+                    <p className="mt-2 text-xs text-indigo-500 leading-5">{"Базовый лист. Заявки уходят на лист по ГОДУ даты сдачи: 2027 → «Печать_2027». Если такого листа в таблице нет, отправка покажет ошибку."}</p>
                     {dictSyncMsg && <p className={`mt-3 text-xs font-medium ${dictSyncMsg.startsWith("Ошибка") || dictSyncMsg.startsWith("Не удалось") ? "text-red-600" : "text-emerald-700"}`}>{dictSyncMsg}</p>}
                   </div>
                   <div className="flex flex-col gap-2">
@@ -2720,7 +2740,8 @@ function LegacyApp() {
                       <div className="flex justify-between py-1 border-b border-slate-50"><span className="text-slate-500">Менеджер</span><span className="font-medium text-slate-800">{adForm.managerName || "—"}</span></div>
                       <div className="flex justify-between py-1 border-b border-slate-50"><span className="text-slate-500">Количество файлов</span><span className="font-medium text-slate-800">{adForm.fileCount ? formatFileCountText(adForm.fileCount) : "—"}</span></div>
                       <div className="flex justify-between py-1 border-b border-slate-50"><span className="text-slate-500">Ссылка</span><span className="font-medium text-slate-800 break-all text-right max-w-[55%]">{adForm.fileLink || "—"}</span></div>
-                      <div className="flex justify-between py-1"><span className="text-slate-500">Срок</span><span className="font-medium text-slate-800">{adForm.deadline ? `${adForm.deadline.split("-").reverse().join(".")}${adForm.deadlineTime ? " " + adForm.deadlineTime : ""}` : "—"}</span></div>
+                      <div className="flex justify-between py-1 border-b border-slate-50"><span className="text-slate-500">Срок</span><span className="font-medium text-slate-800">{adForm.deadline ? `${adForm.deadline.split("-").reverse().join(".")}${adForm.deadlineTime ? " " + adForm.deadlineTime : ""}` : "—"}</span></div>
+                      <div className="flex justify-between py-1"><span className="text-slate-500">Лист в таблице</span><span className={`font-semibold ${adTargetSheet !== sheetName ? "text-indigo-700" : "text-slate-800"}`}>{adTargetSheet}</span></div>
                     </div>
                     {adForm.notes.trim() && <div className="mb-6 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600 whitespace-pre-wrap">{adForm.notes}</div>}
                     <div className="flex gap-2">
@@ -2742,7 +2763,8 @@ function LegacyApp() {
                       <div className="flex justify-between py-1 border-b border-slate-50"><span className="text-slate-500">Заказчик</span><span className="font-medium text-slate-800">{form.clientName || "—"}</span></div>
                       <div className="flex justify-between py-1 border-b border-slate-50"><span className="text-slate-500">Изделие</span><span className="font-medium text-slate-800">{otherProduct ? form.productTypeCustom : form.productType || "—"}</span></div>
                       <div className="flex justify-between py-1 border-b border-slate-50"><span className="text-slate-500">Тираж</span><span className="font-medium text-slate-800">{form.quantity ? `${formatQuantityText(form.quantity)} шт.` : "—"}</span></div>
-                      <div className="flex justify-between py-1"><span className="text-slate-500">Срок</span><span className="font-medium text-slate-800">{form.deadline ? `${form.deadline.split("-").reverse().join(".")}${form.deadlineTime ? " " + form.deadlineTime : ""}` : "—"}</span></div>
+                      <div className="flex justify-between py-1 border-b border-slate-50"><span className="text-slate-500">Срок</span><span className="font-medium text-slate-800">{form.deadline ? `${form.deadline.split("-").reverse().join(".")}${form.deadlineTime ? " " + form.deadlineTime : ""}` : "—"}</span></div>
+                      <div className="flex justify-between py-1"><span className="text-slate-500">Лист в таблице</span><span className={`font-semibold ${formTargetSheet !== sheetName ? "text-indigo-700" : "text-slate-800"}`}>{formTargetSheet}</span></div>
                     </div>
                     <div className="flex gap-2">
                       <button onClick={handleRealSend} className="flex-1 py-2.5 rounded-xl bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-700 transition-colors shadow">{missingFileLink ? "Продолжить" : "Отправить"}</button>
@@ -2781,6 +2803,7 @@ function LegacyApp() {
               <div className="flex flex-col items-center py-8 gap-4">
                 <div className="w-14 h-14 rounded-full bg-red-100 flex items-center justify-center text-3xl">❌</div>
                 <p className="text-sm text-red-600 font-semibold">Ошибка отправки. Попробуйте снова.</p>
+                {sendErrorMsg && <p className="text-xs text-red-500 text-center leading-5 px-2 max-w-md break-words">{sendErrorMsg}</p>}
                 <div className="flex gap-2 w-full">
                   <button onClick={handleRealSend} className="flex-1 py-2 rounded-xl bg-red-600 text-white text-sm font-medium hover:bg-red-700 transition-colors">Повторить</button>
                   <button onClick={() => { setSendState("idle"); setShowSend(false); }} className="px-6 py-2 rounded-xl border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-colors">Закрыть</button>

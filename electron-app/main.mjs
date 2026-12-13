@@ -5,6 +5,7 @@ import { google } from 'googleapis';
 import electronUpdater from 'electron-updater';
 import path from 'path';
 import { aggregateCardStats, buildCardStatRow } from './cardStats.mjs';
+import { DEFAULT_SHEET_NAME, getTargetSheetName } from './sheetRouting.mjs';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -313,6 +314,24 @@ async function ensureSheetRowCount(sheets, sheetId, currentRowCount, requiredRow
       ],
     },
   });
+}
+
+// Лист выбирается по году даты сдачи: база — из настроек справочников,
+// год в её имени подменяется годом сдачи (2027 → «Печать_2027»).
+async function resolveTargetSheet(sheets, baseSheetName, deadline) {
+  const base = normalizeSheetCell(baseSheetName) || DEFAULT_SHEET_NAME;
+  const metaResponse = await sheets.spreadsheets.get({ spreadsheetId: SPREADSHEET_ID });
+  const allSheets = metaResponse.data.sheets || [];
+  const targetSheet = getTargetSheetName(base, deadline);
+  const sheetMeta = allSheets.find((sheet) => normalizeSheetCell(sheet?.properties?.title) === targetSheet);
+
+  if (!sheetMeta) {
+    return {
+      error: `Лист «${targetSheet}» не найден в Google Таблице. Проверьте дату сдачи или создайте этот лист.`,
+    };
+  }
+
+  return { targetSheet, sheetMeta };
 }
 
 function buildTextFormatRuns(text) {
@@ -895,23 +914,25 @@ ipcMain.handle('delete-preset-entry', async (event, { presetId }) => {
 ipcMain.handle('reserve-row', async (event, { kind, formData, adData, sheetName, managerMarker, reservedRowNumber }) => {
   try {
     const sheets = createSheetsClient();
-    const targetSheet = sheetName || 'Печать_2026';
     const normalizedManagerMarker = normalizeSheetCell(managerMarker);
 
     if (!normalizedManagerMarker) {
       return { success: false, error: 'Сначала выберите менеджера.' };
     }
 
-    const [metaResponse, readResponse] = await Promise.all([
-      sheets.spreadsheets.get({ spreadsheetId: SPREADSHEET_ID }),
-      sheets.spreadsheets.values.get({
-        spreadsheetId: SPREADSHEET_ID,
-        range: `'${targetSheet}'!A:Z`,
-      }),
-    ]);
-    const sheetMeta = metaResponse.data.sheets?.find((sheet) => sheet.properties?.title === targetSheet);
-    const sheetId = sheetMeta?.properties?.sheetId;
-    let sheetRowCount = sheetMeta?.properties?.gridProperties?.rowCount || readResponse.data.values?.length || 0;
+    const deadline = kind === 'ads' ? adData?.deadline : formData?.deadline;
+    const resolved = await resolveTargetSheet(sheets, sheetName, deadline);
+    if (resolved.error) {
+      return { success: false, error: resolved.error };
+    }
+
+    const targetSheet = resolved.targetSheet;
+    const sheetId = resolved.sheetMeta?.properties?.sheetId;
+    const readResponse = await sheets.spreadsheets.values.get({
+      spreadsheetId: SPREADSHEET_ID,
+      range: `'${targetSheet}'!A:Z`,
+    });
+    let sheetRowCount = resolved.sheetMeta?.properties?.gridProperties?.rowCount || readResponse.data.values?.length || 0;
     let rows = readResponse.data.values || [];
 
     let rowNumber = resolveReservedRow(rows, reservedRowNumber, normalizedManagerMarker);
@@ -941,7 +962,7 @@ ipcMain.handle('reserve-row', async (event, { kind, formData, adData, sheetName,
         range: `'${targetSheet}'!A:Z`,
       });
       rows = refreshed.data.values || [];
-      sheetRowCount = sheetMeta?.properties?.gridProperties?.rowCount || refreshed.data.values?.length || sheetRowCount;
+      sheetRowCount = resolved.sheetMeta?.properties?.gridProperties?.rowCount || refreshed.data.values?.length || sheetRowCount;
       rowNumber = findAvailableBlock(rows, normalizedManagerMarker, 1, sheetRowCount);
       if (rowNumber <= 0) {
         rowNumber = Math.max(sheetRowCount + 1, 2);
@@ -959,7 +980,7 @@ ipcMain.handle('reserve-row', async (event, { kind, formData, adData, sheetName,
       });
     }
 
-    return { success: true, rowNumber, orderNumber: orderNumberFromA };
+    return { success: true, rowNumber, orderNumber: orderNumberFromA, sheetName: targetSheet };
   } catch (error) {
     console.error('reserve-row error:', error.message);
     return { success: false, error: error.message };
@@ -969,23 +990,24 @@ ipcMain.handle('reserve-row', async (event, { kind, formData, adData, sheetName,
 ipcMain.handle('send-to-sheet', async (event, { kind, formData, adData, shortTz, sheetName, managerMarker, reservedRowNumber, reservedManagerMarker, reservedSheetName }) => {
   try {
     const sheets = createSheetsClient();
-    const targetSheet = sheetName || 'Печать_2026';
     const isAds = kind === 'ads';
     const sourceData = isAds ? (adData || {}) : (formData || {});
     const normalizedManagerMarker = normalizeSheetCell(managerMarker);
     const normalizedReservedMarker = normalizeSheetCell(reservedManagerMarker || managerMarker);
     const normalizedReservedSheet = normalizeSheetCell(reservedSheetName);
 
-    const [metaResponse, readResponse] = await Promise.all([
-      sheets.spreadsheets.get({ spreadsheetId: SPREADSHEET_ID }),
-      sheets.spreadsheets.values.get({
-        spreadsheetId: SPREADSHEET_ID,
-        range: `'${targetSheet}'!A:Z`,
-      }),
-    ]);
-    const sheetMeta = metaResponse.data.sheets?.find((sheet) => sheet.properties?.title === targetSheet);
-    const sheetId = sheetMeta?.properties?.sheetId;
-    const sheetRowCount = sheetMeta?.properties?.gridProperties?.rowCount || readResponse.data.values?.length || 0;
+    const resolved = await resolveTargetSheet(sheets, sheetName, sourceData.deadline);
+    if (resolved.error) {
+      return { success: false, error: resolved.error };
+    }
+
+    const targetSheet = resolved.targetSheet;
+    const sheetId = resolved.sheetMeta?.properties?.sheetId;
+    const readResponse = await sheets.spreadsheets.values.get({
+      spreadsheetId: SPREADSHEET_ID,
+      range: `'${targetSheet}'!A:Z`,
+    });
+    const sheetRowCount = resolved.sheetMeta?.properties?.gridProperties?.rowCount || readResponse.data.values?.length || 0;
 
     const rows = readResponse.data.values || [];
     const totalRowsRequested = Math.max(0, Number.parseInt(String(sourceData?.cellBooking || '').replace(/[^\d]/g, ''), 10) || 0);
@@ -1117,7 +1139,7 @@ ipcMain.handle('send-to-sheet', async (event, { kind, formData, adData, shortTz,
       });
     }
 
-    return { success: true, orderNumber: orderNumberFromA };
+    return { success: true, orderNumber: orderNumberFromA, sheetName: targetSheet };
 
   } catch (error) {
     console.error('reserve-row/send-to-sheet error:', error.message);

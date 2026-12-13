@@ -9,6 +9,10 @@ import {
   FINISH_SUCCESS_IMAGE_WEIGHT,
   LEGENDARY_SUCCESS_IMAGE_NAMES,
   MYTHIC_SUCCESS_IMAGE_NAMES,
+  NEW_YEAR_RARE_SUCCESS_IMAGE_NAMES,
+  NEW_YEAR_RARE_SUCCESS_IMAGE_WEIGHT,
+  NEW_YEAR_SUCCESS_IMAGE_NAMES,
+  NEW_YEAR_SUCCESS_IMAGE_WEIGHT,
   RARE_SUCCESS_IMAGE_NAMES,
   UNCOMMON_SUCCESS_IMAGE_NAMES,
   WINTER_SUCCESS_IMAGE_NAMES,
@@ -47,6 +51,11 @@ describe("карточки успеха: состав групп", () => {
 
   it("зимние: 11 карточек 43–53", () => {
     expect(WINTER_SUCCESS_IMAGE_NAMES).toEqual(Array.from({ length: 11 }, (_, i) => `${i + 43}.png`));
+  });
+
+  it("новогодние: 8 карточек 54–61 и две редкие 62–63", () => {
+    expect(NEW_YEAR_SUCCESS_IMAGE_NAMES).toEqual(Array.from({ length: 8 }, (_, i) => `${i + 54}.jpg`));
+    expect(NEW_YEAR_RARE_SUCCESS_IMAGE_NAMES).toEqual(["62.jpg", "63.jpg"]);
   });
 
   it("эксклюзивная, легендарная и мифическая — по одной", () => {
@@ -91,14 +100,55 @@ describe("карточки успеха: веса", () => {
     expect(autumn).toBeGreaterThan(groupShare(EXCLUSIVE_SUCCESS_IMAGE_NAMES));
   });
 
-  it("зимняя карточка выпадает примерно раз в день", () => {
+  it("зимняя карточка выпадает примерно раз в два дня", () => {
     const total = Object.values(SUCCESS_IMAGE_WEIGHTS).reduce((sum, weight) => sum + weight, 0);
     const winterShare = WINTER_SUCCESS_IMAGE_NAMES.reduce((s, n) => s + SUCCESS_IMAGE_WEIGHTS[n], 0) / total;
 
-    // фактический объём: медиана 5 заявок в рабочий день на менеджера
+    // фактический объём: медиана 5 заявок в рабочий день на менеджера.
+    // С появлением новогодних карточек доля зимних просела (они делят пул с весом 8),
+    // поэтому норма — примерно раз в два дня, а не каждый день.
     const winterPerDay = 5 * winterShare;
-    expect(winterPerDay).toBeGreaterThanOrEqual(0.6);
-    expect(winterPerDay).toBeLessThanOrEqual(1.4);
+    expect(winterPerDay).toBeGreaterThanOrEqual(0.4);
+    expect(winterPerDay).toBeLessThanOrEqual(0.8);
+  });
+
+  it("новогодние успевают выпасть каждому до Нового года", () => {
+    const total = Object.values(SUCCESS_IMAGE_WEIGHTS).reduce((sum, weight) => sum + weight, 0);
+    // ~19 рабочих дней до 31 декабря по 5 отправок в день
+    const sendsBeforeNewYear = 5 * 19;
+
+    const chance = (name: string) => {
+      const share = SUCCESS_IMAGE_WEIGHTS[name] / total;
+      return 1 - Math.pow(1 - share, sendsBeforeNewYear);
+    };
+
+    NEW_YEAR_SUCCESS_IMAGE_NAMES.forEach((name) => expect(chance(name)).toBeGreaterThanOrEqual(0.97));
+    // редкие 62–63: шанс меньше, но всё равно высокий
+    NEW_YEAR_RARE_SUCCESS_IMAGE_NAMES.forEach((name) => {
+      expect(chance(name)).toBeGreaterThanOrEqual(0.94);
+      expect(chance(name)).toBeLessThan(chance(NEW_YEAR_SUCCESS_IMAGE_NAMES[0]));
+    });
+  });
+
+  it("новогодние выпадают чаще любой другой карточки, редкие 62–63 — чуть реже серии", () => {
+    expect(NEW_YEAR_SUCCESS_IMAGE_WEIGHT).toBeGreaterThan(FINISH_SUCCESS_IMAGE_WEIGHT);
+    NEW_YEAR_SUCCESS_IMAGE_NAMES.forEach((name) =>
+      expect(SUCCESS_IMAGE_WEIGHTS[name]).toBe(NEW_YEAR_SUCCESS_IMAGE_WEIGHT),
+    );
+    NEW_YEAR_RARE_SUCCESS_IMAGE_NAMES.forEach((name) =>
+      expect(SUCCESS_IMAGE_WEIGHTS[name]).toBe(NEW_YEAR_RARE_SUCCESS_IMAGE_WEIGHT),
+    );
+    // «чуть меньше» — не в разы: 62-я остаётся в той же весовой категории
+    expect(NEW_YEAR_RARE_SUCCESS_IMAGE_WEIGHT).toBeLessThan(NEW_YEAR_SUCCESS_IMAGE_WEIGHT);
+    expect(NEW_YEAR_RARE_SUCCESS_IMAGE_WEIGHT).toBeGreaterThan(NEW_YEAR_SUCCESS_IMAGE_WEIGHT * 0.5);
+
+    const others = [
+      ...COMMON_SUCCESS_IMAGE_NAMES, ...FINISH_SUCCESS_IMAGE_NAMES,
+      ...WINTER_SUCCESS_IMAGE_NAMES, ...UNCOMMON_SUCCESS_IMAGE_NAMES, ...RARE_SUCCESS_IMAGE_NAMES,
+      ...EXCLUSIVE_SUCCESS_IMAGE_NAMES, ...LEGENDARY_SUCCESS_IMAGE_NAMES, ...MYTHIC_SUCCESS_IMAGE_NAMES,
+    ];
+    const maxOther = Math.max(...others.map((name) => SUCCESS_IMAGE_WEIGHTS[name]));
+    expect(NEW_YEAR_RARE_SUCCESS_IMAGE_WEIGHT).toBeGreaterThan(maxOther);
   });
 
   it("редкие одиночные сохранили прежний шанс", () => {
@@ -117,10 +167,10 @@ describe("карточки успеха: веса", () => {
 describe("карточки успеха: разделы альбома", () => {
   it("разделы идут в заданном порядке и подписаны по-русски", () => {
     expect(CARD_ALBUM_TIERS.map((tier) => tier.id)).toEqual([
-      "common", "winter", "uncommon", "rare", "exclusive", "legendary", "mythic",
+      "newyear", "newyear-rare", "common", "winter", "uncommon", "rare", "exclusive", "legendary", "mythic",
     ]);
     expect(CARD_ALBUM_TIERS.map((tier) => tier.label)).toEqual([
-      "Обычные", "Зимние", "Осенние (зелёные)", "Осенние (синие)",
+      "Новогодние", "Новогодние редкие", "Обычные", "Зимние", "Осенние (зелёные)", "Осенние (синие)",
       "Эксклюзивные", "Легендарные", "Мифическая",
     ]);
   });
@@ -141,6 +191,8 @@ describe("карточки успеха: выпадение", () => {
       counts[name] = (counts[name] || 0) + 1;
       prev = name;
     }
+    NEW_YEAR_SUCCESS_IMAGE_NAMES.forEach((name) => expect(counts[name] || 0).toBeGreaterThan(0));
+    NEW_YEAR_RARE_SUCCESS_IMAGE_NAMES.forEach((name) => expect(counts[name] || 0).toBeGreaterThan(0));
     WINTER_SUCCESS_IMAGE_NAMES.forEach((name) => expect(counts[name] || 0).toBeGreaterThan(0));
     UNCOMMON_SUCCESS_IMAGE_NAMES.forEach((name) => expect(counts[name] || 0).toBeGreaterThan(0));
     RARE_SUCCESS_IMAGE_NAMES.forEach((name) => expect(counts[name] || 0).toBeGreaterThan(0));
@@ -149,6 +201,9 @@ describe("карточки успеха: выпадение", () => {
     const white = group([...COMMON_SUCCESS_IMAGE_NAMES, ...FINISH_SUCCESS_IMAGE_NAMES]);
     const winter = group(WINTER_SUCCESS_IMAGE_NAMES);
     const autumn = group([...UNCOMMON_SUCCESS_IMAGE_NAMES, ...RARE_SUCCESS_IMAGE_NAMES]);
+    const newYear = group([...NEW_YEAR_SUCCESS_IMAGE_NAMES, ...NEW_YEAR_RARE_SUCCESS_IMAGE_NAMES]);
+    // до Нового года новогодние — самая частая группа
+    expect(newYear).toBeGreaterThan(white);
     expect(winter).toBeLessThan(white);
     expect(winter).toBeGreaterThan(autumn);
   });

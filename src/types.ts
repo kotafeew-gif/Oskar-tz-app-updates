@@ -117,6 +117,8 @@ export interface ReservedAssignment {
   orderNumber: string;
   managerMarker: string;
   sheetName: string;
+  /** Вкладка, где бронировали строку: при смене года сдачи бронь снимается только у неё. */
+  tab?: "form" | "ads";
 }
 
 // ─── Подряды ─────────────────────────────────────────────────────────────────
