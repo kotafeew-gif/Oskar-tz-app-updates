@@ -534,7 +534,7 @@ export function normalizeDictsPayload(payload: any): Dicts {
     densities: normalizeList(payload?.densities),
     colors: normalizeList(payload?.colors),
     postProcessing: mergeUniqueStrings(normalizeList(payload?.postProcessing), DEFAULT_POST_PROCESSING),
-    bindingTypes: normalizeList(payload?.bindingTypes),
+    bindingTypes: mergeUniqueStrings(normalizeList(payload?.bindingTypes), DEFAULT_BINDING_TYPES),
     notebookCompositionPartTypes: Array.isArray(payload?.notebookCompositionPartTypes)
       ? normalizeList(payload.notebookCompositionPartTypes)
       : [...DEFAULT_NOTEBOOK_COMPOSITION_PART_TYPES],
@@ -574,7 +574,7 @@ export function createInitialDicts(): Dicts {
     densities: loadList(LS_KEYS.densities, DEFAULT_DENSITIES),
     colors: loadList(LS_KEYS.colors, DEFAULT_COLORS),
     postProcessing: mergeUniqueStrings(loadList(LS_KEYS.postProcessing, DEFAULT_POST_PROCESSING), DEFAULT_POST_PROCESSING),
-    bindingTypes: loadList(LS_KEYS.bindingTypes, DEFAULT_BINDING_TYPES),
+    bindingTypes: mergeUniqueStrings(loadList(LS_KEYS.bindingTypes, DEFAULT_BINDING_TYPES), DEFAULT_BINDING_TYPES),
     laminationKinds: loadList(LS_KEYS.laminationKinds, DEFAULT_LAMINATION_KINDS),
     laminationThickness: loadList(LS_KEYS.laminationThickness, DEFAULT_LAMINATION_THICKNESS),
     springSpecs: loadSpringSpecs(),

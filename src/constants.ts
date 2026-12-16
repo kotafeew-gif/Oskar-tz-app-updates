@@ -99,7 +99,7 @@ export const DEFAULT_NOTEBOOK_COMPOSITION_PART_TYPES = [
 ] as const;
 
 export const DEFAULT_BINDING_TYPES = [
-  "Скоба", "Термобиндер", "PUR-клей", "Пружина", "Без сшивки",
+  "Скоба", "Термобиндер", "PUR-клей", "Пружина", "Кольцевой механизм", "Без сшивки",
 ];
 
 export const DEFAULT_LAMINATION_KINDS = ["Глянцевая", "Матовая", "Софт (Soft-Touch)", "Нестандартный"];

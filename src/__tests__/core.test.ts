@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { generateShortTZ, generateTZ, createDefaultForm } from "../utils";
+import { generateShortTZ, generateTZ, createDefaultForm, normalizeDictsPayload } from "../utils";
+import { DEFAULT_BINDING_TYPES } from "../constants";
 import { getRequiredFields } from "../validation";
 import type { FormData } from "../types";
 
@@ -126,5 +127,12 @@ describe("getRequiredFields", () => {
     expect(short).toContain("пружина");
     expect(short).toContain("12 мм, строго");
     expect(generateTZ(form, 1)).toContain("Пожелания по диаметру : 12 мм, строго");
+  });
+});
+
+describe("справочник типов сшивки", () => {
+  it("сохраняет кольцевой механизм в конфигурации без него", () => {
+    const dicts = normalizeDictsPayload({ bindingTypes: ["Скоба"] });
+    expect(dicts.bindingTypes).toEqual(expect.arrayContaining(DEFAULT_BINDING_TYPES));
   });
 });
