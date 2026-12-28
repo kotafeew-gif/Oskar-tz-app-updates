@@ -6,6 +6,9 @@ import electronUpdater from 'electron-updater';
 import path from 'path';
 import { aggregateCardStats, buildCardStatRow } from './cardStats.mjs';
 import { DEFAULT_SHEET_NAME, getTargetSheetName } from './sheetRouting.mjs';
+import * as orderMonitor from './orderMonitor.mjs';
+import * as orderFiles from './orderFiles.mjs';
+import * as orderDiff from './orderDiff.mjs';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -911,6 +914,616 @@ ipcMain.handle('delete-preset-entry', async (event, { presetId }) => {
   }
 });
 
+// ── Вкладка «Мониторинг»: чтение заявок и отмена своей заявки ────────────────
+// Отмена НЕ удаляет строку (иначе нумерация и статусы съезжают), а очищает
+// её содержимое B:Z и возвращает Y = «не в работе». Номер в A остаётся.
+const MONITOR_COL_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+
+async function paintMonitorRowWhite(sheets, sheetId, rowNumber) {
+  const WHITE = { red: 1, green: 1, blue: 1 };
+  try {
+    await sheets.spreadsheets.batchUpdate({
+      spreadsheetId: SPREADSHEET_ID,
+      requestBody: {
+        requests: [
+          {
+            repeatCell: {
+              range: { sheetId, startRowIndex: rowNumber - 1, endRowIndex: rowNumber, startColumnIndex: 0, endColumnIndex: MONITOR_COL_LETTERS.length },
+              cell: { userEnteredFormat: { backgroundColor: WHITE } },
+              fields: 'userEnteredFormat.backgroundColor',
+            },
+          },
+        ],
+      },
+    });
+    return [];
+  } catch {
+    const skipped = [];
+    for (let col = 0; col < MONITOR_COL_LETTERS.length; col += 1) {
+      try {
+        await sheets.spreadsheets.batchUpdate({
+          spreadsheetId: SPREADSHEET_ID,
+          requestBody: {
+            requests: [
+              {
+                repeatCell: {
+                  range: { sheetId, startRowIndex: rowNumber - 1, endRowIndex: rowNumber, startColumnIndex: col, endColumnIndex: col + 1 },
+                  cell: { userEnteredFormat: { backgroundColor: WHITE } },
+                  fields: 'userEnteredFormat.backgroundColor',
+                },
+              },
+            ],
+          },
+        });
+      } catch {
+        skipped.push(MONITOR_COL_LETTERS[col]);
+      }
+    }
+    return skipped;
+  }
+}
+
+async function clearMonitorStatus(sheets, sheetTitle, rowNumber) {
+  try {
+    const existing = await sheets.spreadsheets.values.get({
+      spreadsheetId: SPREADSHEET_ID,
+      range: `'${orderMonitor.STATUS_SHEET_TITLE}'!A2:D`,
+    });
+    const rows = existing.data.values || [];
+    const index = rows.findIndex((item) => Number.parseInt(String(item?.[0] ?? '').trim(), 10) === rowNumber
+      && ((String(item?.[3] ?? '').trim() || orderMonitor.BASE_SHEET_TITLE) === sheetTitle));
+    if (index === -1) return;
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: SPREADSHEET_ID,
+      range: `'${orderMonitor.STATUS_SHEET_TITLE}'!A${index + 2}:D${index + 2}`,
+      valueInputOption: 'RAW',
+      requestBody: { values: [['', '', '', '']] },
+    });
+  } catch {
+    // Служебного листа статусов ещё нет — чистить нечего.
+  }
+}
+
+ipcMain.handle('load-monitored-orders', async (event, payload) => {
+  try {
+    const sheets = createSheetsClient();
+    const meta = await getSpreadsheetMeta(sheets);
+    const available = (meta.sheets || [])
+      .map((item) => normalizeSheetCell(item?.properties?.title))
+      .filter(Boolean);
+    const requestedBase = normalizeSheetCell(payload?.baseSheetName);
+    const titles = orderMonitor.getMonitorSheetTitles(available, requestedBase || DEFAULT_SHEET_NAME)
+      .filter((title) => available.includes(title));
+
+    if (!titles.length) {
+      return { success: false, error: 'В Google Таблице не найдены листы заявок «Печать_ГГГГ».' };
+    }
+
+    const hasStatusSheet = available.includes(orderMonitor.STATUS_SHEET_TITLE);
+    const ranges = titles.map((title) => `'${title}'!A:Y`);
+    if (hasStatusSheet) ranges.push(`'${orderMonitor.STATUS_SHEET_TITLE}'!A2:D`);
+
+    const result = await sheets.spreadsheets.values.batchGet({ spreadsheetId: SPREADSHEET_ID, ranges });
+    const valueRanges = result.data.valueRanges || [];
+    const sheetRows = titles.map((title, index) => ({ title, rows: valueRanges[index]?.values || [] }));
+    const statusRows = hasStatusSheet ? (valueRanges[titles.length]?.values || []) : [];
+    const orders = orderMonitor.buildMonitoredOrders({ sheets: sheetRows, statusRows });
+    const activeCount = orders.filter((order) => !order.completed).length;
+
+    // Отдаём ВСЕ заявки один раз при открытии вкладки: период истории и поиск
+    // считаются в окне (renderer), поэтому смена периода не перечитывает таблицу.
+    return {
+      success: true,
+      orders,
+      sheets: titles,
+      counts: { active: activeCount, completed: orders.length - activeCount },
+      loadedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    console.error('load-monitored-orders error:', error.message);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('cancel-order', async (event, payload) => {
+  // Валидация до обращения к Sheets: заявку можно отменить только на листе
+  // заявок и только свою (по столбцу K «Менеджер»).
+  const sheetTitle = normalizeSheetCell(payload?.sheet);
+  const orderNumber = normalizeSheetCell(payload?.orderNumber);
+  const managerName = normalizeSheetCell(payload?.managerName);
+  const rowNumber = Number.parseInt(String(payload?.rowNumber ?? ''), 10);
+
+  if (!sheetTitle || !orderMonitor.YEAR_SHEET_RE.test(sheetTitle)) {
+    return { success: false, error: 'Не удалось определить лист заявки.' };
+  }
+  if (!Number.isInteger(rowNumber) || rowNumber < 2) {
+    return { success: false, error: 'Неверный номер строки заявки.' };
+  }
+  if (!orderNumber) {
+    return { success: false, error: 'Не указан номер заявки.' };
+  }
+  if (!managerName) {
+    return { success: false, error: 'Сначала выберите менеджера — отменить можно только свою заявку.' };
+  }
+
+  try {
+    const sheets = createSheetsClient();
+    const meta = await getSpreadsheetMeta(sheets);
+    const sheetMeta = (meta.sheets || []).find((item) => normalizeSheetCell(item?.properties?.title) === sheetTitle);
+    if (!sheetMeta) {
+      return { success: false, error: `Лист «${sheetTitle}» не найден в Google Таблице.` };
+    }
+    const sheetId = sheetMeta.properties?.sheetId;
+
+    const current = await sheets.spreadsheets.values.get({
+      spreadsheetId: SPREADSHEET_ID,
+      range: `'${sheetTitle}'!A${rowNumber}:Y${rowNumber}`,
+    });
+    const row = current.data.values?.[0] || [];
+    const currentOrderNumber = normalizeSheetCell(row[0]);
+    const currentManager = normalizeSheetCell(row[10]);
+    const currentStatus = normalizeSheetCell(row[24]);
+    const currentTz = normalizeSheetCell(row[4]);
+
+    if (currentOrderNumber !== orderNumber) {
+      return { success: false, error: 'Заявка изменилась или строка уже занята другой заявкой. Обновите список.' };
+    }
+    if (!orderMonitor.isOwnOrder({ manager: currentManager }, managerName)) {
+      return { success: false, error: 'Отменить можно только свою заявку.' };
+    }
+    if (currentStatus === 'Готово') {
+      return { success: false, error: 'Заявка уже завершена — отменить её нельзя.' };
+    }
+    if (!currentTz && currentStatus === orderMonitor.CANCELLED_STATUS_LABEL) {
+      return { success: false, error: 'Заявка уже отменена. Обновите список.' };
+    }
+
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: SPREADSHEET_ID,
+      range: `'${sheetTitle}'!B${rowNumber}:Z${rowNumber}`,
+      valueInputOption: 'RAW',
+      requestBody: { values: [orderMonitor.buildCancelledRowValues()] },
+    });
+
+    const skipped = sheetId === undefined || sheetId === null
+      ? []
+      : await paintMonitorRowWhite(sheets, sheetId, rowNumber);
+    await clearMonitorStatus(sheets, sheetTitle, rowNumber);
+
+    const warning = skipped.length
+      ? `Заявка отменена. Не удалось покрасить защищённые столбцы: ${skipped.join(', ')}`
+      : '';
+    return { success: true, sheet: sheetTitle, rowNumber, warning };
+  } catch (error) {
+    console.error('cancel-order error:', error.message);
+    return { success: false, error: error.message };
+  }
+});
+
+// ── Редактирование заявок менеджерами ─────────────────────────────────────────
+// Полные параметры формы заявки сохраняются в скрытом служебном листе
+// __ORDER_DATA__ (A лист, B строка, C заявка, D тип, E JSON, F обновлено).
+// При правке заявки обновляются: столбцы B/D/E/K основного листа, снимок
+// параметров и текстовый файл ТЗ в папке заказа. Статус (Y), печатник (J),
+// заливка и поля печатника (F–I) НЕ трогаются.
+const ORDER_DATA_SHEET_TITLE = '__ORDER_DATA__';
+const ORDER_DATA_HEADERS = ['Лист', 'Строка', 'Заявка', 'Тип', 'Данные', 'Обновлено'];
+
+async function ensureOrderDataSheet(sheets) {
+  const meta = await getSpreadsheetMeta(sheets);
+  const existing = (meta.sheets || []).find((item) => normalizeSheetCell(item?.properties?.title) === ORDER_DATA_SHEET_TITLE);
+  if (existing) return existing.properties?.sheetId;
+
+  const batchResponse = await sheets.spreadsheets.batchUpdate({
+    spreadsheetId: SPREADSHEET_ID,
+    requestBody: {
+      requests: [
+        {
+          addSheet: {
+            properties: {
+              title: ORDER_DATA_SHEET_TITLE,
+              hidden: true,
+              gridProperties: { rowCount: 20000, columnCount: 6 },
+            },
+          },
+        },
+      ],
+    },
+  });
+  await sheets.spreadsheets.values.update({
+    spreadsheetId: SPREADSHEET_ID,
+    range: `'${ORDER_DATA_SHEET_TITLE}'!A1:F1`,
+    valueInputOption: 'RAW',
+    requestBody: { values: [ORDER_DATA_HEADERS] },
+  });
+  return batchResponse.data.replies?.[0]?.addSheet?.properties?.sheetId;
+}
+
+async function saveOrderSnapshot(sheets, { sheet, rowNumber, orderNumber, kind, data }) {
+  try {
+    await ensureOrderDataSheet(sheets);
+    const existing = await sheets.spreadsheets.values.get({
+      spreadsheetId: SPREADSHEET_ID,
+      range: `'${ORDER_DATA_SHEET_TITLE}'!A:C`,
+    });
+    const rows = existing.data.values || [];
+    const index = rows.findIndex((row, rowIndex) => rowIndex > 0
+      && normalizeSheetCell(row?.[0]) === sheet
+      && Number.parseInt(String(row?.[1] ?? '').trim(), 10) === rowNumber
+      && normalizeSheetCell(row?.[2]) === orderNumber);
+    const payload = JSON.stringify(data ?? {});
+    if (payload.length > 49000) throw new Error('Параметры заявки слишком большие для сохранения');
+    const updatedAt = new Date().toISOString();
+
+    if (index === -1) {
+      await sheets.spreadsheets.values.append({
+        spreadsheetId: SPREADSHEET_ID,
+        range: `'${ORDER_DATA_SHEET_TITLE}'!A:F`,
+        valueInputOption: 'RAW',
+        insertDataOption: 'INSERT_ROWS',
+        requestBody: { values: [[sheet, String(rowNumber), orderNumber, kind, payload, updatedAt]] },
+      });
+    } else {
+      await sheets.spreadsheets.values.update({
+        spreadsheetId: SPREADSHEET_ID,
+        range: `'${ORDER_DATA_SHEET_TITLE}'!D${index + 1}:F${index + 1}`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [[kind, payload, updatedAt]] },
+      });
+    }
+    return { success: true };
+  } catch (error) {
+    console.error('saveOrderSnapshot error:', error.message);
+    return { success: false, error: error.message };
+  }
+}
+
+async function loadOrderSnapshot(sheets, sheet, rowNumber, orderNumber) {
+  try {
+    const meta = await getSpreadsheetMeta(sheets);
+    const hasSheet = (meta.sheets || []).some((item) => normalizeSheetCell(item?.properties?.title) === ORDER_DATA_SHEET_TITLE);
+    if (!hasSheet) return { success: true, found: false };
+
+    const existing = await sheets.spreadsheets.values.get({
+      spreadsheetId: SPREADSHEET_ID,
+      range: `'${ORDER_DATA_SHEET_TITLE}'!A:C`,
+    });
+    const rows = existing.data.values || [];
+    let index = -1;
+    for (let i = rows.length - 1; i > 0; i -= 1) {
+      if (normalizeSheetCell(rows[i]?.[0]) === sheet
+        && Number.parseInt(String(rows[i]?.[1] ?? '').trim(), 10) === rowNumber
+        && normalizeSheetCell(rows[i]?.[2]) === orderNumber) {
+        index = i;
+        break;
+      }
+    }
+    if (index === -1) return { success: true, found: false };
+
+    const snapshotRow = await sheets.spreadsheets.values.get({
+      spreadsheetId: SPREADSHEET_ID,
+      range: `'${ORDER_DATA_SHEET_TITLE}'!D${index + 1}:F${index + 1}`,
+    });
+    const values = snapshotRow.data.values?.[0] || [];
+    let data = null;
+    try {
+      data = JSON.parse(values[1] || '{}');
+    } catch {
+      data = null;
+    }
+    if (!data || typeof data !== 'object') return { success: true, found: false };
+    return {
+      success: true,
+      found: true,
+      kind: normalizeSheetCell(values[0]) === 'ads' ? 'ads' : 'form',
+      data,
+      updatedAt: normalizeSheetCell(values[2]),
+    };
+  } catch (error) {
+    console.error('loadOrderSnapshot error:', error.message);
+    return { success: false, error: error.message };
+  }
+}
+
+function validateOrderEditPayload(payload) {
+  const sheetTitle = normalizeSheetCell(payload?.sheet);
+  const orderNumber = normalizeSheetCell(payload?.orderNumber);
+  const managerName = normalizeSheetCell(payload?.managerName);
+  const rowNumber = Number.parseInt(String(payload?.rowNumber ?? ''), 10);
+  if (!sheetTitle || !orderMonitor.YEAR_SHEET_RE.test(sheetTitle)) return { error: 'Не удалось определить лист заявки.' };
+  if (!Number.isInteger(rowNumber) || rowNumber < 2) return { error: 'Неверный номер строки заявки.' };
+  if (!orderNumber) return { error: 'Не указан номер заявки.' };
+  if (!managerName) return { error: 'Сначала выберите менеджера — изменять можно только свою заявку.' };
+  return { sheetTitle, orderNumber, managerName, rowNumber };
+}
+
+async function resolveEditableOrder(sheets, validated) {
+  const meta = await getSpreadsheetMeta(sheets);
+  const sheetMeta = (meta.sheets || []).find((item) => normalizeSheetCell(item?.properties?.title) === validated.sheetTitle);
+  if (!sheetMeta) return { error: `Лист «${validated.sheetTitle}» не найден в Google Таблице.` };
+
+  const current = await sheets.spreadsheets.values.get({
+    spreadsheetId: SPREADSHEET_ID,
+    range: `'${validated.sheetTitle}'!A${validated.rowNumber}:Y${validated.rowNumber}`,
+  });
+  const row = current.data.values?.[0] || [];
+  const currentOrder = normalizeSheetCell(row[0]);
+  const currentManager = normalizeSheetCell(row[10]);
+  const currentStatus = normalizeSheetCell(row[24]);
+
+  if (currentOrder !== validated.orderNumber) {
+    return { error: 'Заявка изменилась или строка уже занята другой заявкой. Обновите список.' };
+  }
+  if (!orderMonitor.isOwnOrder({ manager: currentManager }, validated.managerName)) {
+    return { error: 'Изменять можно только свою заявку.' };
+  }
+  if (currentStatus === 'Готово') {
+    return { error: 'Завершённую заявку изменять нельзя.' };
+  }
+  if (!normalizeSheetCell(row[4]) && currentStatus === orderMonitor.CANCELLED_STATUS_LABEL) {
+    return { error: 'Заявка уже отменена. Обновите список.' };
+  }
+  return { meta, sheetMeta, row };
+}
+
+function extractFolderFromTzCell(text) {
+  const lines = String(text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (const line of lines) {
+    const directory = resolvePreferredDirectory(line);
+    if (directory) return directory;
+  }
+  return null;
+}
+
+async function updateOrderTzFile(preferredDir, orderNumber, tzText) {
+  const directory = resolvePreferredDirectory(preferredDir);
+  if (!directory) return { saved: false, files: [], error: 'папка заказа не найдена или недоступна' };
+  if (!String(tzText ?? '').trim()) return { saved: false, files: [], error: 'пустой текст ТЗ' };
+  try {
+    const result = await orderFiles.writeOrderTzFiles(directory, orderNumber, tzText);
+    return { saved: true, files: result.files, created: result.created };
+  } catch (error) {
+    return { saved: false, files: [], error: error.message };
+  }
+}
+
+ipcMain.handle('load-order-data', async (event, payload) => {
+  const validated = validateOrderEditPayload(payload);
+  if (validated.error) return { success: false, error: validated.error };
+  try {
+    const sheets = createSheetsClient();
+    const verified = await resolveEditableOrder(sheets, validated);
+    if (verified.error) return { success: false, error: verified.error };
+    return await loadOrderSnapshot(sheets, validated.sheetTitle, validated.rowNumber, validated.orderNumber);
+  } catch (error) {
+    console.error('load-order-data error:', error.message);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('update-order', async (event, payload) => {
+  const validated = validateOrderEditPayload(payload);
+  if (validated.error) return { success: false, error: validated.error };
+  const kind = payload?.kind === 'ads' ? 'ads' : 'form';
+  const data = payload?.data;
+  if (!data || typeof data !== 'object') return { success: false, error: 'Нет данных заявки для сохранения.' };
+
+  try {
+    const sheets = createSheetsClient();
+    const verified = await resolveEditableOrder(sheets, validated);
+    if (verified.error) return { success: false, error: verified.error };
+    const sheetId = verified.sheetMeta?.properties?.sheetId;
+    if (sheetId === undefined || sheetId === null) return { success: false, error: 'Не удалось определить лист заявки.' };
+
+    const shortTz = String(payload.shortTz ?? '').trim();
+    const columnE = kind === 'ads'
+      ? shortTz
+      : [
+          String(data.fileLink ?? '').trim(),
+          shortTz,
+          `Тираж : ${data.quantity ? `${formatQuantityCell(data.quantity)} экз.` : '—'}`,
+        ].filter(Boolean).join('\n\n');
+    const deadlineCell = buildDeadlineCell(data);
+    const clientCell = String(data.clientName ?? '').trim();
+    const managerCell = normalizeSheetCell(data.managerName);
+
+    // Пометка об изменении — в столбец X (23-й индекс) рядом со статусом Y;
+    // столбцы L/M содержат исторические данные, X..W свободны в обоих листах.
+    const editMarkLine = orderDiff.buildEditMarkLine(payload?.changes || [], new Date());
+    const editMarkCell = orderDiff.mergeEditMark(verified.row[23], editMarkLine);
+
+    const rowIndex = validated.rowNumber - 1;
+    const requests = [
+      {
+        updateCells: {
+          start: { sheetId, rowIndex, columnIndex: 1 },
+          rows: [{ values: [{ userEnteredValue: { stringValue: clientCell } }] }],
+          fields: 'userEnteredValue',
+        },
+      },
+      {
+        updateCells: {
+          start: { sheetId, rowIndex, columnIndex: 3 },
+          rows: [{ values: [{ userEnteredValue: { stringValue: deadlineCell } }] }],
+          fields: 'userEnteredValue',
+        },
+      },
+      {
+        updateCells: {
+          start: { sheetId, rowIndex, columnIndex: 4 },
+          rows: [{ values: [{ userEnteredValue: { stringValue: columnE }, textFormatRuns: buildTextFormatRuns(columnE) }] }],
+          fields: 'userEnteredValue,textFormatRuns',
+        },
+      },
+      {
+        updateCells: {
+          start: { sheetId, rowIndex, columnIndex: 10 },
+          rows: [{ values: [{ userEnteredValue: { stringValue: managerCell } }] }],
+          fields: 'userEnteredValue',
+        },
+      },
+      {
+        updateCells: {
+          start: { sheetId, rowIndex, columnIndex: 23 },
+          rows: [{ values: [{ userEnteredValue: { stringValue: editMarkCell } }] }],
+          fields: 'userEnteredValue',
+        },
+      },
+      {
+        updateCells: {
+          start: { sheetId, rowIndex: 0, columnIndex: 23 },
+          rows: [{ values: [{ userEnteredValue: { stringValue: 'Изменения' } }] }],
+          fields: 'userEnteredValue',
+        },
+      },
+    ];
+    await sheets.spreadsheets.batchUpdate({ spreadsheetId: SPREADSHEET_ID, requestBody: { requests } });
+
+    const snapshotResult = await saveOrderSnapshot(sheets, {
+      sheet: validated.sheetTitle,
+      rowNumber: validated.rowNumber,
+      orderNumber: validated.orderNumber,
+      kind,
+      data: { ...data, orderNumber: validated.orderNumber },
+    });
+
+    let tzResult = { saved: false, files: [], error: '' };
+    if (kind === 'form' && String(payload.tzText ?? '').trim()) {
+      tzResult = await updateOrderTzFile(payload.preferredDir || data.fileLink, validated.orderNumber, payload.tzText);
+    }
+
+    const warnings = [];
+    if (!snapshotResult.success) warnings.push(`не удалось сохранить параметры для будущих правок: ${snapshotResult.error}`);
+    if (kind === 'form' && !tzResult.saved) warnings.push(`файл ТЗ в папке не обновлён: ${tzResult.error || 'папка недоступна'}`);
+
+    return {
+      success: true,
+      tzSaved: tzResult.saved,
+      tzFiles: tzResult.files || [],
+      editMark: editMarkCell,
+      warning: warnings.join('; '),
+    };
+  } catch (error) {
+    console.error('update-order error:', error.message);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('load-legacy-order-text', async (event, payload) => {
+  const validated = validateOrderEditPayload(payload);
+  if (validated.error) return { success: false, error: validated.error };
+  try {
+    const sheets = createSheetsClient();
+    const verified = await resolveEditableOrder(sheets, validated);
+    if (verified.error) return { success: false, error: verified.error };
+
+    const shortTz = String(verified.row[4] ?? '');
+    const directory = extractFolderFromTzCell(shortTz);
+    let fullTz = '';
+    let fileName = '';
+    if (directory) {
+      try {
+        const best = await orderFiles.readBestOrderTzFile(directory, validated.orderNumber);
+        if (best) {
+          fullTz = best.text;
+          fileName = best.fileName;
+        }
+      } catch {
+        // файл не прочитался — отдаём пустое полное ТЗ
+      }
+    }
+    return { success: true, shortTz, fullTz, fileName, folder: directory || '' };
+  } catch (error) {
+    console.error('load-legacy-order-text error:', error.message);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('save-legacy-order-text', async (event, payload) => {
+  const validated = validateOrderEditPayload(payload);
+  if (validated.error) return { success: false, error: validated.error };
+  const shortTz = String(payload?.shortTz ?? '');
+  const fullTz = String(payload?.fullTz ?? '');
+  if (!shortTz.trim()) return { success: false, error: 'Краткое ТЗ не может быть пустым.' };
+
+  try {
+    const sheets = createSheetsClient();
+    const verified = await resolveEditableOrder(sheets, validated);
+    if (verified.error) return { success: false, error: verified.error };
+    const sheetId = verified.sheetMeta?.properties?.sheetId;
+    if (sheetId === undefined || sheetId === null) return { success: false, error: 'Не удалось определить лист заявки.' };
+
+    const oldShortTz = String(verified.row[4] ?? '');
+    const directory = resolvePreferredDirectory(payload?.preferredDir) || extractFolderFromTzCell(oldShortTz);
+    let oldFullTz = '';
+    if (directory) {
+      try {
+        const best = await orderFiles.readBestOrderTzFile(directory, validated.orderNumber);
+        oldFullTz = best?.text || '';
+      } catch {
+        oldFullTz = '';
+      }
+    }
+    const changes = [];
+    const pushChanges = (list) => list.forEach((item) => { if (item && !changes.includes(item)) changes.push(item); });
+    pushChanges(orderDiff.diffOrderTexts(oldShortTz, shortTz));
+    if (oldFullTz && fullTz.trim()) pushChanges(orderDiff.diffOrderTexts(oldFullTz, fullTz));
+    const editMarkLine = orderDiff.buildEditMarkLine(changes, new Date());
+    const editMarkCell = orderDiff.mergeEditMark(verified.row[23], editMarkLine);
+
+    await sheets.spreadsheets.batchUpdate({
+      spreadsheetId: SPREADSHEET_ID,
+      requestBody: {
+        requests: [
+          {
+            updateCells: {
+              start: { sheetId, rowIndex: validated.rowNumber - 1, columnIndex: 4 },
+              rows: [{ values: [{ userEnteredValue: { stringValue: shortTz }, textFormatRuns: buildTextFormatRuns(shortTz) }] }],
+              fields: 'userEnteredValue,textFormatRuns',
+            },
+          },
+          {
+            updateCells: {
+              start: { sheetId, rowIndex: validated.rowNumber - 1, columnIndex: 23 },
+              rows: [{ values: [{ userEnteredValue: { stringValue: editMarkCell } }] }],
+              fields: 'userEnteredValue',
+            },
+          },
+          {
+            updateCells: {
+              start: { sheetId, rowIndex: 0, columnIndex: 23 },
+              rows: [{ values: [{ userEnteredValue: { stringValue: 'Изменения' } }] }],
+              fields: 'userEnteredValue',
+            },
+          },
+        ],
+      },
+    });
+
+    let tzResult = { saved: false, files: [], error: '' };
+    if (fullTz.trim()) {
+      if (directory) {
+        try {
+          const written = await orderFiles.writeOrderTzFiles(directory, validated.orderNumber, fullTz);
+          tzResult = { saved: true, files: written.files, error: '' };
+        } catch (error) {
+          tzResult = { saved: false, files: [], error: error.message };
+        }
+      } else {
+        tzResult = { saved: false, files: [], error: 'папка заказа не найдена или недоступна' };
+      }
+    }
+
+    const warning = fullTz.trim() && !tzResult.saved
+      ? `Таблица обновлена, но файл ТЗ в папке не обновлён: ${tzResult.error}`
+      : '';
+    return { success: true, tzSaved: tzResult.saved, tzFiles: tzResult.files || [], editMark: editMarkCell, warning };
+  } catch (error) {
+    console.error('save-legacy-order-text error:', error.message);
+    return { success: false, error: error.message };
+  }
+});
+
 ipcMain.handle('reserve-row', async (event, { kind, formData, adData, sheetName, managerMarker, reservedRowNumber }) => {
   try {
     const sheets = createSheetsClient();
@@ -1138,6 +1751,15 @@ ipcMain.handle('send-to-sheet', async (event, { kind, formData, adData, shortTz,
         requestBody: { requests },
       });
     }
+
+    const snapshotResult = await saveOrderSnapshot(sheets, {
+      sheet: targetSheet,
+      rowNumber,
+      orderNumber: orderNumberFromA,
+      kind: isAds ? 'ads' : 'form',
+      data: sourceData,
+    });
+    if (!snapshotResult.success) console.warn('send-to-sheet: параметры заявки не сохранены:', snapshotResult.error);
 
     return { success: true, orderNumber: orderNumberFromA, sheetName: targetSheet };
 

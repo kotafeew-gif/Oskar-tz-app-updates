@@ -175,6 +175,7 @@ import {
   syncProductTemplatesToTypes
 } from "../utils";
 import { getTargetSheetName } from "../utils";
+import { diffOrderTexts } from "../../electron-app/orderDiff.mjs";
 
 
 import YesNo from "./YesNo";
@@ -202,6 +203,7 @@ import KashurovkaBlockComponent from "./KashurovkaBlock";
 import ShortTZPanel from "./ShortTZPanel";
 import AdShortTZPanel from "./AdShortTZPanel";
 import SuccessAlbum from "./SuccessAlbum";
+import OrderMonitor from "./OrderMonitor";
 
 import DictEditor from "./DictEditor";
 import SpringSpecsEditor from "./SpringSpecsEditor";
@@ -629,7 +631,9 @@ function LegacyApp() {
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [presetMsg, setPresetMsg] = useState<string | null>(null);
   const [presetApplyMsg, setPresetApplyMsg] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"form" | "ads" | "dicts">("form");
+  const [activeTab, setActiveTab] = useState<"form" | "ads" | "dicts" | "monitor">("form");
+  const [editingOrder, setEditingOrder] = useState<{ sheet: string; rowNumber: number; orderNumber: string; kind: "form" | "ads"; manager: string } | null>(null);
+  const [editOriginalData, setEditOriginalData] = useState<any>(null);
   const [showValidation, setShowValidation] = useState(false);
   const [showAdValidation, setShowAdValidation] = useState(false);
   
@@ -713,9 +717,24 @@ function LegacyApp() {
   }, []);
 
   function closeSendSuccess() {
+    const wasEditing = editingOrder;
     setSendState("idle");
     setSendAutoSaveMsg("");
     setShowSend(false);
+    if (wasEditing) {
+      if (wasEditing.kind === "ads") {
+        setAdForm(createDefaultAdForm());
+        setShowAdValidation(false);
+      } else {
+        setForm(createDefaultForm());
+        setShowValidation(false);
+        clearReservation();
+      }
+      setSavedMsg(null);
+      setEditingOrder(null);
+      setEditOriginalData(null);
+      setActiveTab("monitor");
+    }
   }
 
   useEffect(() => {
@@ -1155,6 +1174,11 @@ function LegacyApp() {
       setShowValidation(false);
       clearReservation();
     }
+    if (editingOrder) {
+      setEditingOrder(null);
+      setEditOriginalData(null);
+      setActiveTab("monitor");
+    }
     setSavedMsg(null);
     setPresetMsg(null);
     setPresetApplyMsg(null);
@@ -1184,11 +1208,103 @@ function LegacyApp() {
     setShowUpdateSummaryModal(false);
   }
 
+  function startEditOrder(order: any, snapshot: { kind: "form" | "ads"; data: any }) {
+    setShowValidation(false);
+    setShowAdValidation(false);
+    setShowSend(false);
+    setSendState("idle");
+    setSendErrorMsg("");
+    setSendAutoSaveMsg("");
+    setSavedMsg(null);
+    setPreviewText("");
+    clearReservation();
+    const baseData = snapshot.data && typeof snapshot.data === "object" ? snapshot.data : {};
+    if (snapshot.kind === "ads") {
+      setAdForm({ ...createDefaultAdForm(), ...baseData, orderNumber: order.orderNumber });
+      setActiveTab("ads");
+    } else {
+      setForm(mergePresetIntoForm(createDefaultForm(), { ...baseData, orderNumber: order.orderNumber }));
+      setActiveTab("form");
+    }
+    setEditingOrder({
+      sheet: order.sheet,
+      rowNumber: order.rowNumber,
+      orderNumber: order.orderNumber,
+      kind: snapshot.kind,
+      manager: order.manager,
+    });
+    setEditOriginalData({ ...baseData, orderNumber: order.orderNumber });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function cancelEditMode() {
+    if (!editingOrder) return;
+    if (!window.confirm("Выйти из редактирования без сохранения? Внесённые изменения будут потеряны.")) return;
+    if (editingOrder.kind === "ads") {
+      setAdForm(createDefaultAdForm());
+      setShowAdValidation(false);
+    } else {
+      setForm(createDefaultForm());
+      setShowValidation(false);
+      clearReservation();
+    }
+    setShowSend(false);
+    setSendState("idle");
+    setSavedMsg(null);
+    setEditingOrder(null);
+    setEditOriginalData(null);
+    setActiveTab("monitor");
+  }
+
   async function handleRealSend() {
     setSendState("loading");
     setSendAutoSaveMsg("");
     setSendErrorMsg("");
     try {
+      if (editingOrder) {
+        const edit = editingOrder;
+        const isAdsKind = edit.kind === "ads";
+        const formForEdit: FormData = { ...form, orderNumber: edit.orderNumber };
+        const formPayload = isAdsKind ? adForm : formForEdit;
+        const shortTz = isAdsKind ? generateAdShortTZ(adForm) : generateShortTZ(formForEdit);
+        const tzText = isAdsKind ? "" : generateTZ(formForEdit, 0);
+        const originalData = editOriginalData || {};
+        const changes = isAdsKind
+          ? diffOrderTexts(
+              generateAdShortTZ({ ...createDefaultAdForm(), ...originalData, orderNumber: edit.orderNumber }),
+              generateAdShortTZ(adForm),
+            )
+          : diffOrderTexts(
+              generateTZ(mergePresetIntoForm(createDefaultForm(), { ...originalData, orderNumber: edit.orderNumber }), 0),
+              generateTZ(formForEdit, 0),
+            );
+        const result = await (window as any).electronAPI.updateOrder({
+          sheet: edit.sheet,
+          rowNumber: edit.rowNumber,
+          orderNumber: edit.orderNumber,
+          managerName: edit.manager,
+          kind: edit.kind,
+          data: formPayload,
+          shortTz,
+          tzText,
+          changes,
+          preferredDir: isAdsKind ? "" : formPayload.fileLink,
+        });
+        if (result.success) {
+          const msg = result.tzSaved
+            ? `Изменения сохранены. ТЗ в папке заказа обновлено: ${(result.tzFiles || []).join(", ")}`
+            : (result.warning ? `Изменения сохранены. ${result.warning}` : "Изменения сохранены.");
+          setSavedMsg(msg);
+          setSendAutoSaveMsg(msg);
+          setTimeout(() => setSavedMsg(null), 5000);
+          setSendState("done");
+        } else {
+          setSendState("error");
+          setSendAutoSaveMsg("");
+          setSendErrorMsg(result?.error || "Не удалось сохранить изменения.");
+        }
+        return;
+      }
       const isAdsTab = activeTab === "ads";
       const result = await (window as any).electronAPI.sendToSheet(
         isAdsTab
@@ -1319,6 +1435,7 @@ function LegacyApp() {
             <button onClick={() => setActiveTab("form")} className={`flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-all ${activeTab === "form" ? "bg-blue-600 text-white shadow" : "text-slate-600 hover:bg-slate-100"}`}><UiIcon name="clipboard" className="h-4 w-4" />Форма ТЗ</button>
             <button onClick={() => setActiveTab("ads")} className={`flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-all ${activeTab === "ads" ? "bg-orange-600 text-white shadow" : "text-slate-600 hover:bg-slate-100"}`}><UiIcon name="flash" className="h-4 w-4" />Реклама</button>
             <button onClick={() => setActiveTab("dicts")} className={`flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-all ${activeTab === "dicts" ? "bg-indigo-600 text-white shadow" : "text-slate-600 hover:bg-slate-100"}`}><UiIcon name="settings" className="h-4 w-4" />Справочники</button>
+            <button onClick={() => setActiveTab("monitor")} className={`flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-all ${activeTab === "monitor" ? "bg-emerald-600 text-white shadow" : "text-slate-600 hover:bg-slate-100"}`}><UiIcon name="clock" className="h-4 w-4" />Мониторинг</button>
           </div>
           <div className="w-full lg:flex-1 min-w-0 lg:h-[84px] flex items-center">
             {activeTab === "form" && (
@@ -1374,6 +1491,23 @@ function LegacyApp() {
       </div>
 
       <main className="max-w-5xl mx-auto w-full px-4 py-4 flex-1">
+        {editingOrder && (activeTab === "form" || activeTab === "ads") && (
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-sm">
+            <div>
+              <div className="font-semibold">Редактирование заявки №{editingOrder.orderNumber}</div>
+              <div className="mt-0.5 text-xs text-amber-800">
+                Лист «{editingOrder.sheet}», строка {editingOrder.rowNumber}. При сохранении обновятся данные заявки в таблице и текстовый файл ТЗ в папке заказа; статус, печатник и поля печатника сохранятся.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={cancelEditMode}
+              className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100"
+            >
+              Выйти без сохранения
+            </button>
+          </div>
+        )}
         {dictSource === "local" && dictSyncBusy === "idle" && (
           <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
             Локально
@@ -1403,7 +1537,7 @@ function LegacyApp() {
                   <p className="text-[11px] text-slate-400">Подсказки берутся из локального списка на этом ПК.</p>
                 </Field>
                 <Field label="Менеджер" required>
-                  <select data-field="managerName" className={selectFieldClass(showValidation && required.includes("managerName"))} value={form.managerName} onChange={(e) => update("managerName", e.target.value)}>
+                  <select data-field="managerName" disabled={Boolean(editingOrder)} className={selectFieldClass(showValidation && required.includes("managerName"))} value={form.managerName} onChange={(e) => update("managerName", e.target.value)}>
                     <option value="">— выберите —</option>
                     {dicts.managers.map((m) => <option key={m}>{m}</option>)}
                   </select>
@@ -2423,7 +2557,7 @@ function LegacyApp() {
 
             <div className="flex flex-wrap gap-3 pb-8">
               <button type="button" onClick={() => validateThen(handlePreview)} className="flex items-center gap-2 px-5 py-2.5 bg-white border border-slate-300 text-slate-700 rounded-xl font-medium hover:bg-slate-50 transition-colors shadow-sm"><UiIcon name="eye" className="h-4 w-4" /> Предпросмотр</button>
-              <button type="button" onClick={() => validateThen(() => setShowSend(true))} className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-semibold shadow transition-all ${isFormValid ? "bg-indigo-600 text-white hover:bg-indigo-700 shadow-indigo-200" : "bg-slate-200 text-slate-500 hover:bg-slate-300"}`}><UiIcon name="clipboard" className="h-4 w-4" /> Отправить в таблицу</button>
+              <button type="button" onClick={() => validateThen(() => setShowSend(true))} className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-semibold shadow transition-all ${isFormValid ? "bg-indigo-600 text-white hover:bg-indigo-700 shadow-indigo-200" : "bg-slate-200 text-slate-500 hover:bg-slate-300"}`}><UiIcon name="clipboard" className="h-4 w-4" /> {editingOrder ? "Сохранить изменения" : "Отправить в таблицу"}</button>
               <button type="button" onClick={openPresetSaveModal} className="flex items-center gap-2 px-6 py-2.5 rounded-xl font-semibold shadow transition-all bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-200"><UiIcon name="save" className="h-4 w-4" /> Сохранить пресет</button>
               {savedMsg && <div className={`self-center rounded-xl border px-4 py-2 text-sm font-medium ${savedMsg.startsWith("Ошибка") ? "border-red-200 bg-red-50 text-red-700" : "border-green-200 bg-green-50 text-green-700"}`}>{savedMsg}</div>}
               {!isFormValid && <p className="text-xs text-slate-500 self-center">* Заполните обязательные поля</p>}
@@ -2446,6 +2580,7 @@ function LegacyApp() {
                 <Field label="Менеджер" required>
                   <select
                     data-field="adManagerName"
+                    disabled={Boolean(editingOrder)}
                     className={selectFieldClass(showAdValidation && adRequired.includes("adManagerName"))}
                     value={adForm.managerName}
                     onChange={(e) => updateAd("managerName", e.target.value)}
@@ -2546,7 +2681,7 @@ function LegacyApp() {
                 onClick={() => validateAdsThen(() => setShowSend(true))}
                 className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-semibold shadow transition-all ${isAdFormValid ? "bg-indigo-600 text-white hover:bg-indigo-700 shadow-indigo-200" : "bg-slate-200 text-slate-500 hover:bg-slate-300"}`}
               >
-                <UiIcon name="clipboard" className="h-4 w-4" /> Отправить в таблицу
+                <UiIcon name="clipboard" className="h-4 w-4" /> {editingOrder ? "Сохранить изменения" : "Отправить в таблицу"}
               </button>
               <button
                 type="button"
@@ -2559,7 +2694,17 @@ function LegacyApp() {
           </div>
         )}
 
-        {/* ═══ СПРАВОЧНИКИ ══════════════════════════════════════════════════════ */}
+        {/* ═══ МОНИТОРИНГ ══════════════════════════════════════════════════════ */}
+        {activeTab === "monitor" && (
+          <OrderMonitor
+            initialManager={form.managerName}
+            managers={dicts.managers}
+            baseSheetName={sheetName}
+            onEditOrder={startEditOrder}
+          />
+        )}
+
+{/* ═══ СПРАВОЧНИКИ ══════════════════════════════════════════════════════ */}
         {activeTab === "dicts" && (
           <div className="space-y-4 pb-6">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 shadow-sm">
@@ -2721,13 +2866,13 @@ function LegacyApp() {
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
           <div className="relative z-10 flex min-h-full items-center justify-center">
             <div className="w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6" onClick={(e) => e.stopPropagation()}>
-            <h2 className="font-semibold text-slate-800 text-lg mb-4 flex items-center gap-2"><UiIcon name="clipboard" className="h-5 w-5" /> Отправить в таблицу</h2>
+            <h2 className="font-semibold text-slate-800 text-lg mb-4 flex items-center gap-2"><UiIcon name="clipboard" className="h-5 w-5" /> {editingOrder ? "Редактирование заявки" : "Отправить в таблицу"}</h2>
             
             {sendState === "idle" && (
               <>
                 {activeTab === "ads" ? (
                   <>
-                    <p className="text-sm text-slate-600 mb-4">Рекламный заказ будет отправлен в Google Таблицу. Проверьте ключевые поля:</p>
+                    <p className="text-sm text-slate-600 mb-4">{editingOrder ? "Изменения будут записаны в Google Таблицу. Проверьте ключевые поля:" : "Рекламный заказ будет отправлен в Google Таблицу. Проверьте ключевые поля:"}</p>
                     {adMissingFileLink && (
                       <div className="mb-4 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50 px-4 py-3 text-sm text-amber-900 shadow-sm">
                         <div className="font-semibold">Внимание: ссылка на файлы не указана.</div>
@@ -2745,13 +2890,13 @@ function LegacyApp() {
                     </div>
                     {adForm.notes.trim() && <div className="mb-6 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600 whitespace-pre-wrap">{adForm.notes}</div>}
                     <div className="flex gap-2">
-                      <button onClick={handleRealSend} className="flex-1 py-2.5 rounded-xl bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-700 transition-colors shadow">Отправить</button>
+                      <button onClick={handleRealSend} className="flex-1 py-2.5 rounded-xl bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-700 transition-colors shadow">{editingOrder ? "Сохранить изменения" : "Отправить"}</button>
                       <button onClick={() => setShowSend(false)} className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-colors">Отмена</button>
                     </div>
                   </>
                 ) : (
                   <>
-                    <p className="text-sm text-slate-600 mb-4">Данные заказа будут отправлены в Google Таблицу. Проверьте ключевые поля:</p>
+                    <p className="text-sm text-slate-600 mb-4">{editingOrder ? "Изменения будут записаны в Google Таблицу, а текстовый файл ТЗ в папке заказа обновится. Проверьте ключевые поля:" : "Данные заказа будут отправлены в Google Таблицу. Проверьте ключевые поля:"}</p>
                     {missingFileLink && (
                       <div className="mb-4 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50 px-4 py-3 text-sm text-amber-900 shadow-sm">
                         <div className="font-semibold">Внимание: ссылка на файлы заказа не указана.</div>
@@ -2767,7 +2912,7 @@ function LegacyApp() {
                       <div className="flex justify-between py-1"><span className="text-slate-500">Лист в таблице</span><span className={`font-semibold ${formTargetSheet !== sheetName ? "text-indigo-700" : "text-slate-800"}`}>{formTargetSheet}</span></div>
                     </div>
                     <div className="flex gap-2">
-                      <button onClick={handleRealSend} className="flex-1 py-2.5 rounded-xl bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-700 transition-colors shadow">{missingFileLink ? "Продолжить" : "Отправить"}</button>
+                      <button onClick={handleRealSend} className="flex-1 py-2.5 rounded-xl bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-700 transition-colors shadow">{editingOrder ? "Сохранить изменения" : (missingFileLink ? "Продолжить" : "Отправить")}</button>
                       <button onClick={() => setShowSend(false)} className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-colors">{missingFileLink ? "Вернуться" : "Отмена"}</button>
                     </div>
                   </>
@@ -2778,7 +2923,7 @@ function LegacyApp() {
             {sendState === "loading" && (
               <div className="flex flex-col items-center py-8 gap-4">
                 <div className="relative w-14 h-14"><div className="absolute inset-0 rounded-full border-4 border-indigo-100" /><div className="absolute inset-0 rounded-full border-4 border-indigo-600 border-t-transparent animate-spin" /></div>
-                <p className="text-sm text-slate-600 font-medium">Отправка данных…</p>
+                <p className="text-sm text-slate-600 font-medium">{editingOrder ? "Сохранение изменений…" : "Отправка данных…"}</p>
               </div>
             )}
 
@@ -2793,7 +2938,7 @@ function LegacyApp() {
                     />
                   </div>
                 </div>
-                <p className="text-sm text-emerald-700 font-semibold text-center">Данные успешно отправлены!</p>
+                <p className="text-sm text-emerald-700 font-semibold text-center">{editingOrder ? "Изменения сохранены!" : "Данные успешно отправлены!"}</p>
                 {sendAutoSaveMsg && <p className="text-xs text-slate-500 text-center leading-5 px-2 max-w-md">{sendAutoSaveMsg}</p>}
                 <button autoFocus onClick={closeSendSuccess} className="px-6 py-2 w-full max-w-sm rounded-xl bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 transition-colors">Отлично</button>
               </div>

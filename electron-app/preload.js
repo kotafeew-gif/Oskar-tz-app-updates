@@ -14,6 +14,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   loadPresetStore: () => ipcRenderer.invoke('load-preset-store'),
   savePresetEntry: (data) => ipcRenderer.invoke('save-preset-entry', data),
   deletePresetEntry: (data) => ipcRenderer.invoke('delete-preset-entry', data),
+  loadMonitoredOrders: (data) => ipcRenderer.invoke('load-monitored-orders', data),
+  cancelOrder: (data) => ipcRenderer.invoke('cancel-order', data),
+  loadOrderData: (data) => ipcRenderer.invoke('load-order-data', data),
+  updateOrder: (data) => ipcRenderer.invoke('update-order', data),
+  loadLegacyOrderText: (data) => ipcRenderer.invoke('load-legacy-order-text', data),
+  saveLegacyOrderText: (data) => ipcRenderer.invoke('save-legacy-order-text', data),
   downloadUpdate: () => ipcRenderer.invoke('download-update'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   onUpdateStatus: (callback) => {
