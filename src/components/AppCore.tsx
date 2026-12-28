@@ -295,6 +295,9 @@ function LegacyApp() {
   useEffect(() => {
     const shownVersion = localStorage.getItem(LS_KEYS.updateSummaryVersion) || "";
     if (shownVersion !== APP_VERSION) {
+      // Помечаем версию сразу при показе, чтобы окно «что нового» не
+      // всплывало при каждом запуске, даже если его закрыли не кнопкой.
+      localStorage.setItem(LS_KEYS.updateSummaryVersion, APP_VERSION);
       setShowUpdateSummaryModal(true);
     }
   }, []);

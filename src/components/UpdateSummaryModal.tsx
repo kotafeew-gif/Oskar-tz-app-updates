@@ -1,10 +1,10 @@
 import UiIcon from "./UiIcon";
-import { UPDATE_SUMMARY_IMAGE, APP_VERSION } from "../constants";
+import { UPDATE_SUMMARY_POINTS } from "../constants";
 
 /**
- * Окно «что нового». По просьбе пользователя список изменений НЕ показываем —
- * только картинку обновления. Шапка с версией и кнопка «Понятно» остаются:
- * без них окно не закрыть и не видно, какая версия установилась.
+ * Окно «что нового» после установки обновления: показывает список изменений
+ * из release-info.json (startMessage). Снежинка-картинка убрана (2.11.1),
+ * список возвращён. Окно показывается один раз на версию.
  */
 export default function UpdateSummaryModal({
   version,
@@ -32,12 +32,26 @@ export default function UpdateSummaryModal({
           </div>
         </div>
 
-        <div className="px-5 py-5">
-          <img
-            src={UPDATE_SUMMARY_IMAGE}
-            alt="Зимняя снежинка"
-            className="mx-auto block w-full max-w-xs rounded-2xl border border-slate-200 shadow-sm"
-          />
+        <div className="max-h-[60vh] space-y-3 overflow-y-auto px-6 py-5">
+          <p className="text-sm text-slate-600">Что нового в этой версии:</p>
+          {UPDATE_SUMMARY_POINTS.length === 0 ? (
+            <p className="text-sm text-slate-500">Список изменений не указан.</p>
+          ) : (
+            <ul className="space-y-2">
+              {UPDATE_SUMMARY_POINTS.map((item, index) => (
+                <li key={`${index}-${item}`} className="flex gap-3 rounded-2xl bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-700">
+                  {item.includes("\n") ? (
+                    <pre className="whitespace-pre font-mono text-[12px] leading-[1.15] text-slate-700">{item}</pre>
+                  ) : (
+                    <>
+                      <span className="mt-0.5 shrink-0 text-emerald-500">•</span>
+                      <span className="whitespace-pre-wrap">{item}</span>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         <div className="flex justify-end gap-3 border-t border-slate-100 bg-slate-50/60 px-6 py-4">
